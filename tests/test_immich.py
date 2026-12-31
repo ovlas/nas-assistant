@@ -34,6 +34,7 @@ class FakeHome:
         self.sessions = {}
         self.stats = {}
         self.started_on_nas = True
+        self.jobs_dropped = False
 
     # --- Supervisor
     async def sv(self, method, path, body=None, timeout=60):
@@ -57,6 +58,8 @@ class FakeHome:
                 return {"job_id": "job1"}
             return {"installed": slug in self.addons}
         if path.startswith("/jobs/"):
+            if self.jobs_dropped:  # the Supervisor forgets a job once it is over
+                raise immich.SetupError("Job does not exist")
             return {"done": True, "errors": []}
         if path.startswith("/addons/"):
             slug = path.split("/")[2]
@@ -170,6 +173,13 @@ def test_setup_installs_postgres_and_immich_on_the_nas_disk(home):
                                               "template": immich.TEMPLATE}
     assert home.config["ffmpeg"] == {"crf": 23}  # the rest of the settings untouched
     assert immich.ready() and immich._load()["port"] == 8181
+
+
+def test_a_job_the_supervisor_already_forgot_counts_as_done(home):
+    """Seen on a real system: polling a finished install answered "Job does not exist"."""
+    home.jobs_dropped = True
+    set_up(home)
+    assert home.addons[f"{REPO}_immich"]["state"] == "started"
 
 
 def test_without_search_the_light_immich_is_installed(home):

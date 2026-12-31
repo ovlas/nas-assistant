@@ -308,7 +308,12 @@ async def _install(slug: str) -> None:
     job_id = (started or {}).get("job_id") if isinstance(started, dict) else None
     deadline = time.monotonic() + JOB_TIMEOUT
     while job_id:
-        job = await _sv("GET", f"/jobs/{job_id}") or {}
+        try:
+            job = await _sv("GET", f"/jobs/{job_id}") or {}
+        except SetupError as err:
+            if "does not exist" not in str(err).lower():
+                raise
+            break  # the Supervisor drops a job once it is over: whether it worked is checked below
         if job.get("done"):
             errors = job.get("errors") or []
             if errors:
@@ -317,6 +322,8 @@ async def _install(slug: str) -> None:
         if time.monotonic() > deadline:
             raise SetupError("Installing took too long: check the add-on store")
         await asyncio.sleep(3)
+    if job_id and not ((await _sv("GET", f"/store/addons/{slug}")) or {}).get("installed"):
+        raise SetupError("The add-on store didn't finish installing: try again")
 
 
 async def _info(slug: str) -> dict:
