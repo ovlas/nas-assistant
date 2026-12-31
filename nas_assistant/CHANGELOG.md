@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
+
+- Its own AppArmor profile: it may mount only its own disks, on its own folders, and write only there and in its settings
+- No full hardware access: Home Assistant gives the add-on only the disks chosen for it, with protection mode on
+  (as the Disks page already did). The old disk list for protection mode off is gone
+- A Security section in the documentation: each permission and why it is needed
+
 ## 1.1.0
 
 Phone backup with Immich.

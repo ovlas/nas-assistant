@@ -21,8 +21,7 @@ Leave **Protection mode** on: it is never needed to turn it off.
 3. A brand new disk with no filesystem shows **Initialize…** instead: it runs only when you press it and type the
    confirmation word.
 
-You can also pick the partition yourself in **Configuration → NAS disk device**. With protection mode off, the
-classic list with **Use as is** / **Erase everything and format** is offered under **Other options** too.
+You can also pick the partition yourself in **Configuration → NAS disk device**.
 
 Supported filesystems: ext4, exFAT, NTFS. The disk is mounted again at every restart.
 If it is missing, NAS Assistant writes nothing to the main disk.
@@ -199,6 +198,23 @@ Configuration tab, then save and restart). The Backup card on the Home page unlo
 
 Not copied: thumbnails (rebuilt automatically), Recently deleted, uploads still in progress.
 Use two different physical disks: two partitions of the same disk don't protect from a disk failure.
+
+## Security
+
+Home Assistant rates NAS Assistant **5 out of 8**. What it is allowed to do, and why:
+
+| Permission | Why |
+|---|---|
+| Its own AppArmor profile (`apparmor.txt`) | The add-on may mount only its own disks (on `/nas`, `/backup`, `/storage`) and the read-only Immich folders, write only there, in `/data` and in temporary files, and run only the programs it ships with. |
+| `SYS_ADMIN` | Mounting and unmounting the disks. |
+| `SYS_RAWIO` | Disk health (SMART), only on the disks listed in `smart_devices`. |
+| Disks chosen in the options | Home Assistant gives the add-on only the disks picked for it (from the Disks page or the Configuration tab), never the system disk. Protection mode stays on; there is no full hardware access. |
+| Host network | Smart TVs find the media server only on the home network (DLNA). |
+| Supervisor *manager* role | Installing and setting up Postgres and Immich, only when an administrator presses **Install Immich**. |
+| Home Assistant login (Ingress) | No separate accounts: every page and file request is checked against the Home Assistant user. |
+
+Each of the last two permissions costs one point of the rating; without them the TVs and the one-button Immich setup
+would not work.
 
 ## Phone backup with Immich
 

@@ -1,5 +1,5 @@
 name: NAS Assistant
-version: "1.1.0"
+version: "1.2.0"
 slug: nas_assistant
 description: Your family cloud, at home. A private space for every Home Assistant user, on a disk you choose
 url: https://github.com/ovlas/nas-assistant
@@ -27,11 +27,10 @@ hassio_api: true
 # manager role; it never touches other add-ons.
 hassio_role: manager
 udev: true
-# The NAS disk is normally picked in the "device" option: the Supervisor then
-# grants access to that disk only, and protection mode can stay on.
-# full_access is used only with protection mode off, so the setup wizard can
-# list and read every disk.
-full_access: true
+# The disks are picked in the "device", "backup_device", "storage_device" and
+# "smart_devices" options (NAS Assistant sets them itself from its Disks page): the
+# Supervisor then grants access to those disks only, and protection mode stays on.
+# No full hardware access.
 # ntfs-3g fallback for NTFS disks.
 devices:
   - /dev/fuse
@@ -40,7 +39,9 @@ privileged:
   # Disk health: SMART goes through ATA pass-through commands, which Linux allows only
   # with raw I/O rights (and only on the whole disks given in smart_devices).
   - SYS_RAWIO
-apparmor: false
+# Its own AppArmor profile (apparmor.txt): it may mount only its own disks, on its own
+# folders, and write only there and in /data.
+apparmor: true
 # NAS data lives on the dedicated disk (/nas), never in /data:
 # Home Assistant backups stay small and on the main disk.
 backup_exclude:

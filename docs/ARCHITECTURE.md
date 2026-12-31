@@ -81,8 +81,11 @@ App options: "Wi-Fi only", "only while charging", "only at home".
 - Recommended: the partition is picked in the add-on `device` option (`device(subsystem=block)`). The Supervisor then
   grants access to that one device and refuses the system disk, so protection mode stays on.
   The web UI sets that option itself through the Supervisor API (`/addons/self/options`) and restarts the add-on,
-  so a disk is chosen from the page without ever turning protection mode off. With protection mode off,
-  `full_access` also lets the classic wizard read every disk.
+  so a disk is chosen from the page without ever turning protection mode off. There is no `full_access`:
+  the add-on only ever sees the disks chosen for it.
+- **AppArmor**: the add-on runs in its own profile (`nas_assistant/apparmor.txt`). Mounts are allowed only for
+  ext4/exFAT/NTFS on `/nas`, `/backup` and `/storage`, plus read-only bind mounts inside `/nas` (the Immich folders);
+  writes only to `/data`, the three disks, `/tmp` and `/run`.
 - **Storage pool**: the extra-storage disk (`/storage`) is joined to the NAS disk. Listings merge the same folder from
   every disk; a file is read from the disk that has it; new files go to the disk that already has their folder, else
   the one with most free space. Each disk keeps its own `.trash`; usage is the sum. The data root on a disk is

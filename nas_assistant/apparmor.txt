@@ -1,0 +1,95 @@
+#include <tunables/global>
+
+# NAS Assistant, inside its own AppArmor profile (Home Assistant renames it after the add-on).
+#
+# What it may do, and nothing else:
+# - mount the disks it is given (the NAS disk on /nas, the backup disk on /backup, the
+#   extra-storage disk on /storage), as ext4, exFAT or NTFS (kernel driver or ntfs-3g);
+# - show each user's Immich photos inside the NAS disk, as read-only bind mounts;
+# - format a disk it was given, when asked, and read the health (SMART) of those disks;
+# - write only in its own folders: /data (settings), the three disks, and temporary files;
+# - run the programs it ships with: Python, the disk tools, ffmpeg, the TV media server.
+#
+# Everything else in the container is read only, and the kernel's dangerous corners are off.
+profile nas_assistant flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # --- Capabilities ---------------------------------------------------------------------
+  capability chown,
+  capability dac_override,
+  capability dac_read_search,
+  capability fowner,
+  capability fsetid,
+  capability kill,
+  capability setgid,
+  capability setuid,
+  capability net_bind_service,
+  capability sys_admin,    # mount and unmount the disks
+  capability sys_rawio,    # disk health: SMART commands
+
+  # --- Network: the web page and the app API, Home Assistant, Immich, the TV server ------
+  network inet,
+  network inet6,
+  network unix,
+  network netlink raw,     # the TV server lists the network interfaces
+  unix,
+  signal,
+
+  # --- Mounts: only its own disks, on its own folders --------------------------------------
+  mount fstype=(ext4,exfat,ntfs3,fuseblk) /dev/** -> /{nas,backup,storage}/,
+  # Each user's Immich library, shown in their space: a bind mount made read only.
+  mount options=(rw,bind) /nas/** -> /nas/**,
+  remount /nas/**,
+  umount /{nas,backup,storage}/,
+  umount /nas/**,
+
+  # --- Programs ----------------------------------------------------------------------------
+  # s6-overlay (the base image's init) and bashio
+  /init ix,
+  /package/** ix,
+  /command/** ix,
+  /run/{s6,s6-rc*,service}/** ix,
+  /etc/s6-overlay/** rix,
+  /etc/{cont-init.d,cont-finish.d,services.d}/** rix,
+  /run.sh rix,
+  /usr/lib/bashio/** rix,
+  # Shell tools, disk tools (util-linux, e2fsprogs, exfatprogs, ntfs-3g, smartmontools),
+  # ffmpeg, the TV media server (minidlna), Python and NAS Assistant's own mount helper
+  /{,usr/}{bin,sbin}/** ix,
+  /usr/local/bin/** ix,
+  /usr/libexec/** ix,
+  /{,usr/,usr/local/}lib/** mr,
+
+  # --- Files: read the system, write only in its own places --------------------------------
+  /{bin,sbin,lib,usr,etc,opt,var,package,command,init}{,/**} r,
+  /opt/nas_assistant/**/__pycache__/{,**} rw,
+  /data/{,**} rwk,
+  /nas/{,**} rwkl,
+  /backup/{,**} rwkl,
+  /storage/{,**} rwkl,
+  /tmp/{,**} rwk,
+  /run/{,**} rwk,
+  /dev/shm/{,**} rwk,
+
+  # --- Devices -----------------------------------------------------------------------------
+  # Block devices: Home Assistant only lets the add-on open the disks chosen for it; this is
+  # where it mounts, formats (when asked) and reads their health.
+  /dev/{sd,hd,vd,xvd,nvme,mmcblk,md,dm-}* rw,
+  /dev/disk/{,**} r,
+  /dev/fuse rw,            # ntfs-3g
+  /dev/tty rw,
+  /dev/console rw,
+  /dev/pts/* rw,
+  /run/udev/{,**} r,
+
+  # --- Kernel information: read only -------------------------------------------------------
+  @{PROC}/{,**} r,
+  /sys/{,**} r,
+
+  # --- Never ---------------------------------------------------------------------------------
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+  deny @{PROC}/sys/kernel/{core_pattern,modprobe,hotplug} w,
+  deny /sys/firmware/efi/efivars/** w,
+  deny ptrace (trace),
+}
