@@ -54,6 +54,7 @@ APPS = {
 CONFIG_FILE = Path(os.environ.get("NAS_IMMICH_FILE", "/data/immich.json"))
 SUPERVISOR = "http://supervisor"
 TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+LAN_IP = ""  # the Home Assistant machine's home-network address, set by main.py
 URL_OVERRIDE = os.environ.get("NAS_IMMICH_URL", "")  # tests and local development
 REAL_MOUNTS = os.environ.get("NAS_IMMICH_MOUNTS", "1") != "0"
 JOB_TIMEOUT = 45 * 60  # installing pulls images of a few GB
@@ -678,6 +679,88 @@ def _email(user: User, taken: set) -> str:
     return email
 
 
+# --- From outside home: an address on the house's own Cloudflare tunnel -----------------------
+
+HOSTNAME_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+async def _cloudflared() -> Optional[dict]:
+    """The Cloudflared add-on (Home Assistant's own way out through Cloudflare), if installed."""
+    try:
+        addons = (await _sv("GET", "/addons") or {}).get("addons") or []
+    except SetupError:
+        return None
+    for addon in addons:
+        if str(addon.get("slug", "")).endswith("_cloudflared") and addon.get("installed", True):
+            info = await _info(addon["slug"])
+            return {"slug": addon["slug"], "options": dict(info.get("options") or {}),
+                    "state": info.get("state")}
+    return None
+
+
+def _domain(hostname: str) -> str:
+    """ha.example.com -> example.com; example.com stays: the zone the house has on Cloudflare."""
+    labels = [part for part in hostname.strip().lower().rstrip(".").split(".") if part]
+    return ".".join(labels[1:] if len(labels) > 2 else labels)
+
+
+async def remote(config: Optional[dict] = None) -> dict:
+    """How photos can reach Immich from outside home. auto: NAS Assistant adds the address to the
+    tunnel itself; manual: the tunnel is managed on Cloudflare's site (a token), the guide says
+    what to add there; none: no Cloudflared add-on."""
+    config = config or _load()
+    tunnel = await _cloudflared()
+    if not tunnel:
+        return {"mode": "none", "url": config.get("remote_url")}
+    options = tunnel["options"]
+    base = str(options.get("external_hostname") or "")
+    suggested = f"foto.{_domain(base)}" if base else ""
+    mode = "manual" if options.get("tunnel_token") else "auto"
+    return {"mode": mode, "suggested": suggested, "url": config.get("remote_url"),
+            "service": _remote_service(config)}
+
+
+def _remote_service(config: dict) -> str:
+    """Immich as Cloudflared reaches it: its port on the Home Assistant machine."""
+    return f"http://{LAN_IP or '172.30.32.1'}:{config.get('port') or 8181}"
+
+
+async def enable_remote(hostname: str, manual: bool = False) -> dict:
+    """Add foto.<the house's domain> to its Cloudflare tunnel, pointing at Immich. Cloudflared makes
+    the DNS record itself and restarts (a few seconds without remote access)."""
+    hostname = hostname.strip().lower().rstrip(".")
+    if not HOSTNAME_RE.match(hostname):
+        raise HTTPException(400, "Not a valid address")
+    async with _lock:
+        config = _load()
+        if not config.get("api_key"):
+            raise HTTPException(409, "Immich is not set up yet")
+        tunnel = await _cloudflared()
+        if not tunnel:
+            raise HTTPException(409, "The Cloudflared add-on is not installed")
+        options = tunnel["options"]
+        if manual:
+            # Added by the administrator on Cloudflare's site (a tunnel managed there).
+            config["remote_url"] = f"https://{hostname}"
+            _save(config)
+            return {"url": config["remote_url"]}
+        if options.get("tunnel_token"):
+            raise HTTPException(409, "This tunnel is managed on Cloudflare's site: add the address there")
+        hosts = [h for h in (options.get("additional_hosts") or []) if h.get("hostname") != hostname]
+        hosts.append({"hostname": hostname, "service": _remote_service(config)})
+        options["additional_hosts"] = hosts
+        try:
+            await _sv("POST", f"/addons/{tunnel['slug']}/options", {"options": options})
+            if tunnel["state"] == "started":
+                await _sv("POST", f"/addons/{tunnel['slug']}/restart", timeout=300)
+        except SetupError as err:
+            raise HTTPException(502, str(err))
+        config["remote_url"] = f"https://{hostname}"
+        _save(config)
+        log.info("Immich from outside home: %s", config["remote_url"])
+        return {"url": config["remote_url"]}
+
+
 def server_url(lan_ip: str) -> str:
     port = _load().get("port") or 8181
     return f"http://{lan_ip or 'homeassistant.local'}:{port}"
@@ -773,8 +856,10 @@ async def status(user: User, lan_ip: str) -> dict:
     if setup == "ready":
         result.update(search=search_on(config), busy=_job["running"], busy_step=_job["step"] if _job["running"] else None,
                       busy_error=None if _job["running"] else _job["error"])
+        result["remote_url"] = config.get("remote_url")
         if user.is_admin:
             result["memory"] = memory()
+            result["remote"] = await remote(config)
         result["running"] = await _running(config)
         result["server"] = server_url(lan_ip)
         if account and result["running"]:

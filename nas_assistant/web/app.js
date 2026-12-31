@@ -1152,6 +1152,7 @@ function immichCard(info) {
     body.append(guide, open);
   }
   if (info.setup === "ready" && admin) body.append(immichSearchRow(info));
+  if (info.setup === "ready" && admin) body.append(immichRemoteRow(info));
   node.append(body);
   return node;
 }
@@ -1183,6 +1184,55 @@ function immichSearchRow(info) {
     catch (err) { box.checked = !on; box.disabled = false; return alert(err.message); }
     refreshImmich();
   };
+  return wrap;
+}
+
+// From outside home, for houses that use Cloudflare: NAS Assistant adds foto.<their domain> to
+// their tunnel (or says what to add on Cloudflare's site), then the phone guide shows both addresses.
+function immichRemoteRow(info) {
+  const r = info.remote || {};
+  const wrap = el("div", "immich-remote");
+  if (r.mode === "none" || !r.mode) return wrap;
+  wrap.append(el("div", "card-sub wrap", t("immichRemoteTitle")));
+  if (info.remote_url) {
+    wrap.append(el("p", "card-sub wrap", t("immichRemoteActive", { url: info.remote_url })));
+    const phone = el("button", "btn", t("immichRemotePhone"));
+    phone.onclick = () => immichGuide(null);
+    wrap.append(phone);
+    return wrap;
+  }
+  const askHost = () => {
+    const host = (r.suggested || prompt(t("immichRemoteAsk"), "foto.") || "").trim();
+    return host && host !== "foto." ? host : "";
+  };
+  if (r.mode === "manual") {
+    const host = r.suggested || "foto.example.com";
+    wrap.append(el("p", "card-sub wrap", t("immichRemoteManual")),
+      copyField(t("immichRemoteHost"), host), copyField(t("immichRemoteService"), r.service || ""));
+    const added = el("button", "btn", t("immichRemoteAdded"));
+    added.onclick = async () => {
+      const name = askHost();
+      if (!name) return;
+      try { await post("api/immich/remote", { hostname: name, manual: "1" }); }
+      catch (err) { return alert(err.message); }
+      refreshImmich();
+    };
+    wrap.append(added);
+    return wrap;
+  }
+  wrap.append(el("p", "card-sub wrap", t("immichRemotePitch")));
+  const on = el("button", "btn", t("immichRemoteOn"));
+  on.onclick = async () => {
+    const host = askHost();
+    if (!host || !confirm(t("immichConfirmRemote", { host }))) return;
+    on.disabled = true;
+    on.textContent = t("wait");
+    try { await post("api/immich/remote", { hostname: host }); }
+    catch (err) { on.disabled = false; on.textContent = t("immichRemoteOn"); return alert(err.message); }
+    await refreshImmich();
+    immichGuide(null);
+  };
+  wrap.append(on);
   return wrap;
 }
 
@@ -1220,6 +1270,10 @@ function immichGuide(creds) {
   };
   step(t("immichGuide1"), qr, stores);
   step(t("immichGuide2"), copyField(t("immichServer"), (creds && creds.server) || info.server || ""));
+  if (info.remote_url) {
+    // Outside home too: the app switches by itself between the home address and this one.
+    step(t("immichGuideRemote"), copyField(t("immichRemoteOutside"), info.remote_url));
+  }
   const email = (creds && creds.email) || info.email || "";
   if (creds && creds.password) {
     step(t("immichGuide3"), copyField(t("immichEmail"), email), copyField(t("immichPassword"), creds.password));

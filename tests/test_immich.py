@@ -8,6 +8,7 @@ import asyncio
 import shutil
 
 import pytest
+from fastapi import HTTPException
 
 from conftest import NAS, as_user
 
@@ -57,6 +58,8 @@ class FakeHome:
                                      "network": {"8080/tcp": 8181} if "immich" in name else {"5432/tcp": 5432}}
                 return {"job_id": "job1"}
             return {"installed": slug in self.addons}
+        if path == "/addons":
+            return {"addons": [{"slug": slug, "installed": True} for slug in self.addons]}
         if path.startswith("/jobs/"):
             if self.jobs_dropped:  # the Supervisor forgets a job once it is over
                 raise immich.SetupError("Job does not exist")
@@ -283,6 +286,47 @@ def test_an_immich_already_running_restarts_with_the_new_settings(home):
     home.restarts = 0
     set_up(home, search=False)
     assert home.restarts == 1
+
+
+def test_cloudflare_houses_back_up_from_outside_through_their_own_domain(home, monkeypatch):
+    set_up(home, search=False)
+    tunnel = "9074a9fa_cloudflared"
+    home.addons[tunnel] = {"options": {"external_hostname": "ha.casafretto.it", "additional_hosts": [
+        {"hostname": "router.casafretto.it", "service": "http://192.168.1.1"}]}, "state": "started", "network": {}}
+    monkeypatch.setattr(immich, "LAN_IP", "192.168.178.2")
+    info = asyncio.run(immich.remote())
+    assert info["mode"] == "auto" and info["suggested"] == "foto.casafretto.it"
+    home.restarts = 0
+    assert asyncio.run(immich.enable_remote("foto.casafretto.it")) == {"url": "https://foto.casafretto.it"}
+    hosts = home.addons[tunnel]["options"]["additional_hosts"]
+    assert hosts == [{"hostname": "router.casafretto.it", "service": "http://192.168.1.1"},  # kept
+                     {"hostname": "foto.casafretto.it", "service": "http://192.168.178.2:8181"}]
+    assert home.addons[tunnel]["options"]["external_hostname"] == "ha.casafretto.it"
+    assert home.restarts == 1 and immich._load()["remote_url"] == "https://foto.casafretto.it"
+    # Again: the same address is not added twice.
+    asyncio.run(immich.enable_remote("foto.casafretto.it"))
+    assert len(home.addons[tunnel]["options"]["additional_hosts"]) == 2
+    with pytest.raises(HTTPException):
+        asyncio.run(immich.enable_remote("not an address"))
+
+
+def test_a_tunnel_managed_on_cloudflares_site_is_never_changed(home):
+    set_up(home, search=False)
+    tunnel = "9074a9fa_cloudflared"
+    home.addons[tunnel] = {"options": {"tunnel_token": "secret-token", "external_hostname": "villaesse.com"},
+                           "state": "started", "network": {}}
+    info = asyncio.run(immich.remote())
+    assert info["mode"] == "manual" and info["suggested"] == "foto.villaesse.com"
+    with pytest.raises(HTTPException):
+        asyncio.run(immich.enable_remote("foto.villaesse.com"))
+    asyncio.run(immich.enable_remote("foto.villaesse.com", manual=True))  # added there by hand
+    assert immich._load()["remote_url"] == "https://foto.villaesse.com"
+    assert home.addons[tunnel]["options"] == {"tunnel_token": "secret-token", "external_hostname": "villaesse.com"}
+
+
+def test_without_cloudflared_nothing_is_offered(home):
+    set_up(home, search=False)
+    assert asyncio.run(immich.remote())["mode"] == "none"
 
 
 def test_without_search_the_light_immich_is_installed(home):

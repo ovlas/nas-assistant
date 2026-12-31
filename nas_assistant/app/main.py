@@ -178,7 +178,16 @@ def _app_qr() -> dict:
 
 @app.get("/api/immich")
 async def immich_status(user: User = Depends(current_user)):
+    immich.LAN_IP = _lan_ip()
     return {**await immich.status(user, _lan_ip()), **_app_qr()}
+
+
+@app.post("/api/immich/remote")
+async def immich_remote(request: Request, user: User = Depends(admin_user)):
+    """Photos from outside home: foto.<the house's domain> on its Cloudflare tunnel."""
+    hostname, manual = await _fields(request, "hostname", "manual", optional=("manual",))
+    immich.LAN_IP = _lan_ip()
+    return await immich.enable_remote(hostname, manual.lower() in ("1", "true", "yes"))
 
 
 @app.post("/api/immich/setup")
