@@ -1151,8 +1151,39 @@ function immichCard(info) {
     open.onclick = () => go("personal", "files", info.folder);
     body.append(guide, open);
   }
+  if (info.setup === "ready" && admin) body.append(immichSearchRow(info));
   node.append(body);
   return node;
+}
+
+// Search and faces, on or off at any time (administrators): the full Immich comes in place of
+// the light one when needed; photos, accounts and albums stay as they are.
+function immichSearchRow(info) {
+  const wrap = el("div", "immich-search");
+  const box = el("input");
+  box.type = "checkbox";
+  box.checked = !!info.search;
+  box.disabled = !!info.busy;
+  const label = el("label", "check-row");
+  label.append(box, el("span", "", t("immichSearch")));
+  wrap.append(label);
+  if (info.busy) {
+    wrap.append(el("p", "card-sub wrap", t("immichSearchWorking")));
+    clearTimeout(immichPoll);
+    immichPoll = setTimeout(refreshImmich, 4000);
+  } else if (info.busy_error) {
+    wrap.append(el("p", "notice", tError(info.busy_error)));
+  }
+  box.onchange = async () => {
+    const on = box.checked;
+    const gb = info.memory ? Math.round(info.memory / 1024 ** 3) : "?";
+    if (!confirm(t(on ? "immichSearchConfirmOn" : "immichSearchConfirmOff", { gb }))) { box.checked = !on; return; }
+    box.disabled = true;
+    try { await post("api/immich/search", { on: on ? "1" : "0" }); }
+    catch (err) { box.checked = !on; box.disabled = false; return alert(err.message); }
+    refreshImmich();
+  };
+  return wrap;
 }
 
 async function refreshImmich() {

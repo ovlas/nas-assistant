@@ -58,6 +58,10 @@ URL_OVERRIDE = os.environ.get("NAS_IMMICH_URL", "")  # tests and local developme
 REAL_MOUNTS = os.environ.get("NAS_IMMICH_MOUNTS", "1") != "0"
 JOB_TIMEOUT = 45 * 60  # installing pulls images of a few GB
 START_TIMEOUT = 20 * 60
+# Postgres keeps its database (and the password it was created with) when it is uninstalled
+# without deleting its data: a new password then never reaches it.
+DB_PASSWORD_REFUSED = ("Postgres refused Immich's password: it kept an old database. Uninstall the Postgres "
+                       "add-on choosing to delete its data too, then try again")
 
 
 class SetupError(Exception):
@@ -369,6 +373,7 @@ async def _database(repo: str, config: dict) -> tuple:
     if not slug:
         slug = f"{repo}_{DATABASE_APPS[0]}"
         # Remembered before installing: a try again after an interrupted install still knows it.
+        config["db_password_set"] = False  # this install gets its own password, before its first start
         _ours(config, slug)
         await _install(slug)
     info = await _info(slug)
@@ -444,11 +449,17 @@ async def _wait_for_immich(slug: str, config: dict) -> None:
     started = time.monotonic()
     deadline = started + START_TIMEOUT
     answered_at = None
+    checked_log = started
     while time.monotonic() < deadline:
         info = await _info(slug)
         if info.get("state") in ("error", "stopped") and time.monotonic() - started > 30:
             tail = await _log_tail(slug)
             raise SetupError("Immich stopped" + (f":\n{tail}" if tail else ""))
+        if not answered_at and time.monotonic() - checked_log > 30:
+            # Immich keeps restarting when the database refuses its password: say why, not "too long".
+            checked_log = time.monotonic()
+            if re.search(r"28P01|password authentication failed|auth_failed", await _log_tail(slug, 80)):
+                raise SetupError(DB_PASSWORD_REFUSED)
         try:
             await _api("GET", "/server/ping", config=config, timeout=5)
             answered_at = answered_at or time.monotonic()
@@ -508,7 +519,7 @@ async def run_setup(search: bool, take_over: bool = False) -> None:
             db_slug, db_password = await _database(repo, config)
             _job["step"] = "immich"
             slug = await _immich_app(repo, disk["uuid"], db_password, search, config, take_over)
-            config.update(addon=slug, database=db_slug)
+            config.update(addon=slug, database=db_slug, search=search)
             config["port"] = ((await _info(slug)).get("network") or {}).get(WEB_PORT)
             if not config["port"]:
                 raise SetupError("The Immich web port is turned off in its Network settings")
@@ -528,6 +539,82 @@ async def run_setup(search: bool, take_over: bool = False) -> None:
             _job["error"] = str(err) or err.__class__.__name__
         finally:
             _job["running"] = False
+
+
+def search_on(config: dict) -> bool:
+    """Search and faces: as chosen (or, set up before the choice was kept, as the add-on says)."""
+    if "search" in config:
+        return bool(config["search"])
+    return bool(config.get("addon")) and not config["addon"].endswith("_noml")
+
+
+async def _queue_ml_jobs(config: dict) -> None:
+    """Have Immich look at the photos it already has, not only the new ones. Best effort."""
+    for name in ("smartSearch", "faceDetection"):
+        try:
+            await _api("PUT", f"/jobs/{name}", {"command": "start", "force": False},
+                       key=config.get("api_key", ""), config=config)
+        except ImmichError as err:
+            log.info("Immich job %s not started: %s", name, err)
+
+
+async def run_search(on: bool) -> None:
+    """Turn search and faces on or off, any time after setup. On, from the light Immich: the full
+    one is installed next to it, with the same disk, database and secret (photos, accounts and
+    albums stay as they are), and the light one is kept stopped. Off: machine learning is turned
+    off in the add-on and Immich restarts, which frees its memory."""
+    async with _lock:
+        _job.update(running=True, error=None, step="immich", started=time.monotonic(), can_take_over=False)
+        try:
+            config = _load()
+            slug = config.get("addon")
+            if not slug or not config.get("api_key"):
+                raise SetupError("Immich is not set up")
+            if on and slug.endswith("_immich_noml"):
+                full = f"{slug.split('_', 1)[0]}_{IMMICH_APPS[0]}"
+                light = dict((await _info(slug)).get("options") or {})
+                kept = {k: light[k] for k in ("localdisks", "data_location", "DB_HOSTNAME", "DB_PORT",
+                                               "DB_USERNAME", "DB_PASSWORD", "DB_DATABASE_NAME",
+                                               "JWT_SECRET", "TZ") if k in light}
+                if not await _installed(slug.split("_", 1)[0], [IMMICH_APPS[0]]):
+                    _ours(config, full)
+                    await _install(full)
+                # Both use the same port: the light one stops first, and stays off.
+                if (await _info(slug)).get("state") == "started":
+                    await _sv("POST", f"/addons/{slug}/stop", timeout=300)
+                await _sv("POST", f"/addons/{slug}/options", {"boot": "manual"})
+                await _set_options(full, {**kept, "DISABLE_MACHINE_LEARNING": False})
+                slug = full
+                config["addon"] = full
+                config["port"] = ((await _info(full)).get("network") or {}).get(WEB_PORT) or config.get("port")
+            else:
+                await _set_options(slug, {"DISABLE_MACHINE_LEARNING": not on})
+                if (await _info(slug)).get("state") == "started":
+                    await _sv("POST", f"/addons/{slug}/restart", timeout=600)
+            config["search"] = on
+            _save(config)
+            _job["step"] = "starting"
+            await _start(slug)
+            await _wait_for_immich(slug, config)
+            if on:
+                await _queue_ml_jobs(config)
+        except (SetupError, ImmichError) as err:
+            log.warning("Immich search %s, step %s: %s", "on" if on else "off", _job["step"], err)
+            _job["error"] = str(err)
+        except Exception as err:
+            log.exception("Immich search switch failed")
+            _job["error"] = str(err) or err.__class__.__name__
+        finally:
+            _job["running"] = False
+
+
+def start_search(on: bool) -> None:
+    if _job["running"]:
+        raise HTTPException(409, "Immich is being set up")
+    if not ready():
+        raise HTTPException(409, "Immich is not set up")
+    global _task
+    _task = asyncio.get_running_loop().create_task(run_search(on))
 
 
 def start_setup(search: bool, take_over: bool = False) -> None:
@@ -672,6 +759,10 @@ async def status(user: User, lan_ip: str) -> dict:
         "apps": APPS,
     }
     if setup == "ready":
+        result.update(search=search_on(config), busy=_job["running"], busy_step=_job["step"] if _job["running"] else None,
+                      busy_error=None if _job["running"] else _job["error"])
+        if user.is_admin:
+            result["memory"] = memory()
         result["running"] = await _running(config)
         result["server"] = server_url(lan_ip)
         if account and result["running"]:

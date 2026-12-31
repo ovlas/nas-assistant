@@ -67,7 +67,17 @@ class FakeHome:
             if path.endswith("/info"):
                 return {"options": dict(addon["options"]), "state": addon["state"], "network": addon["network"]}
             if path.endswith("/options"):
-                addon["options"] = body["options"]
+                if "options" in body:
+                    addon["options"] = body["options"]
+                if "boot" in body:
+                    addon["boot"] = body["boot"]
+                return None
+            if path.endswith("/stop"):
+                addon["state"] = "stopped"
+                return None
+            if path.endswith("/restart"):
+                addon["state"] = "started"
+                self.restarts = getattr(self, "restarts", 0) + 1
                 return None
             if path.endswith("/start"):
                 addon["state"] = "started"
@@ -203,6 +213,63 @@ def test_an_install_interrupted_midway_is_still_ours_on_the_next_try(home):
     # The database got a password of its own before its first start, never the public default.
     assert db["options"]["POSTGRES_PASSWORD"] != "homeassistant"
     assert app["options"]["DB_PASSWORD"] == db["options"]["POSTGRES_PASSWORD"]
+
+
+def test_search_and_faces_can_be_turned_on_and_off_later(home):
+    set_up(home, search=False)
+    light = f"{REPO}_immich_noml"
+    assert immich._load()["addon"] == light and not immich.search_on(immich._load())
+    secret = home.addons[light]["options"]["JWT_SECRET"]
+    asyncio.run(immich.run_search(True))
+    assert immich._job["error"] is None, immich._job["error"]
+    full = f"{REPO}_immich"
+    config = immich._load()
+    assert config["addon"] == full and immich.search_on(config) and full in config["installed"]
+    options = home.addons[full]["options"]
+    # Same disk, same database, same secret: photos, accounts and albums stay as they are.
+    assert options["data_location"] == f"/mnt/{UUID}/.immich" and options["JWT_SECRET"] == secret
+    assert options["DB_PASSWORD"] == home.addons[light]["options"]["DB_PASSWORD"]
+    assert options["DISABLE_MACHINE_LEARNING"] is False and home.addons[full]["state"] == "started"
+    # The light one is kept, stopped, and does not start with Home Assistant.
+    assert home.addons[light]["state"] == "stopped" and home.addons[light]["boot"] == "manual"
+    assert ("immich", "PUT", "/jobs/faceDetection", {"command": "start", "force": False}) in home.calls
+    # Off: machine learning off in the add-on, which restarts.
+    asyncio.run(immich.run_search(False))
+    assert immich._job["error"] is None and not immich.search_on(immich._load())
+    assert home.addons[full]["options"]["DISABLE_MACHINE_LEARNING"] is True and home.restarts == 1
+
+
+def test_postgres_reinstalled_gets_a_new_password_and_an_old_database_is_explained(home, monkeypatch):
+    set_up(home, search=False)
+    db = f"{REPO}_postgres_latest"
+    first = home.addons[db]["options"]["POSTGRES_PASSWORD"]
+    # Uninstalled by hand, then installed again by NAS Assistant: a password of its own again.
+    del home.addons[db]
+    config = immich._load()
+    config.pop("api_key")
+    immich._save(config)
+    set_up(home, search=False)
+    second = home.addons[db]["options"]["POSTGRES_PASSWORD"]
+    assert second not in ("homeassistant", first)
+
+    # The database it kept from before refuses the new password: Immich restarts over and over.
+    async def refused(slug, lines=6):
+        return "error: password authentication failed for user \"postgres\"\n  code: '28P01'"
+    monkeypatch.setattr(immich, "_log_tail", refused)
+    monkeypatch.setattr(immich, "_api", _never_answers)
+    t = [0.0]
+    monkeypatch.setattr(immich.time, "monotonic", lambda: t.__setitem__(0, t[0] + 20) or t[0])
+    monkeypatch.setattr(immich.asyncio, "sleep", _no_sleep)
+    with pytest.raises(immich.SetupError, match="kept an old database"):
+        asyncio.run(immich._wait_for_immich(f"{REPO}_immich_noml", immich._load()))
+
+
+async def _never_answers(*args, **kwargs):
+    raise immich.ImmichError(0, "not up yet")
+
+
+async def _no_sleep(seconds):
+    return None
 
 
 def test_without_search_the_light_immich_is_installed(home):

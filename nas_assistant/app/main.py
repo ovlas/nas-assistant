@@ -191,6 +191,14 @@ async def immich_setup(request: Request, user: User = Depends(admin_user)):
     return {"ok": True}
 
 
+@app.post("/api/immich/search")
+async def immich_search(request: Request, user: User = Depends(admin_user)):
+    """Search and faces on or off, any time after setup (a few minutes: the page follows)."""
+    (on,) = await _fields(request, "on")
+    immich.start_search(on.lower() in ("1", "true", "on", "yes"))
+    return {"ok": True}
+
+
 @app.post("/api/immich/key")
 async def immich_key(request: Request, user: User = Depends(admin_user)):
     """Connect an Immich set up by hand, with an administrator's API key."""

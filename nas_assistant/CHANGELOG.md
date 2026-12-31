@@ -1,9 +1,11 @@
 # Changelog
 
-## 1.2.10
+## 1.2.11
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- Phone backup: a "Search and faces" switch, to turn them on or off at any time (the full Immich comes in place of the light one when needed: photos, accounts and albums stay)
+- Immich setup: a Postgres installed again always gets a password of its own; when Postgres kept an old database with another password, the card says so instead of waiting
 - Immich already installed: "Let NAS Assistant manage it" takes charge of it, after a warning (photos it kept elsewhere stay there)
 - Immich setup: Postgres and Immich are remembered as NAS Assistant's own before they install, so trying again after an interrupted install goes on (it used to say "Immich is already installed and keeps its photos elsewhere")
 - The "back to Home Assistant" buttons show Home Assistant's own icon, served by Home Assistant
