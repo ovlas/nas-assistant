@@ -1103,6 +1103,20 @@ function immichCard(info) {
         catch (err) { install.disabled = false; return alert(err.message); }
         refreshImmich();
       };
+      if (info.can_take_over) {
+        // An Immich already there: NAS Assistant takes charge of it, only if the administrator says so.
+        install.className = "btn";
+        const take = el("button", "btn primary", t("immichTakeOver"));
+        take.disabled = !info.disk_ok;
+        take.onclick = async () => {
+          if (!confirm(t("immichConfirmTakeOver"))) return;
+          take.disabled = install.disabled = true;
+          try { await post("api/immich/setup", { search: search.checked ? "1" : "0", take_over: "1" }); }
+          catch (err) { take.disabled = install.disabled = false; return alert(err.message); }
+          refreshImmich();
+        };
+        body.append(take);
+      }
       body.append(install);
     }
   } else if (info.setup === "installing") {

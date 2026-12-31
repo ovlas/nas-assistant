@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.9
+## 1.2.10
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- Immich already installed: "Let NAS Assistant manage it" takes charge of it, after a warning (photos it kept elsewhere stay there)
 - Immich setup: Postgres and Immich are remembered as NAS Assistant's own before they install, so trying again after an interrupted install goes on (it used to say "Immich is already installed and keeps its photos elsewhere")
 - The "back to Home Assistant" buttons show Home Assistant's own icon, served by Home Assistant
 - Immich install: no more "Job does not exist" once the add-on store has finished (it forgets finished jobs)

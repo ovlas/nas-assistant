@@ -231,6 +231,21 @@ def test_an_immich_someone_already_uses_is_never_reconfigured(home):
     assert "elsewhere" in immich._job["error"]
     assert home.addons[f"{REPO}_immich"]["options"] == {"data_location": "/share/immich"}
     assert not immich.ready()
+    assert immich._job["can_take_over"]  # the page offers to let NAS Assistant take over
+
+
+def test_the_administrator_can_let_nas_assistant_take_over_an_immich_already_there(home):
+    home.repos.append({"slug": REPO, "source": immich.REPOSITORY})
+    home.addons[f"{REPO}_immich"] = {"options": {"data_location": "/share/immich", "DB_PASSWORD": "homeassistant",
+                                                 "JWT_SECRET": "public-default", "env_vars": []},
+                                     "state": "stopped", "network": {"8080/tcp": 8181}}
+    asyncio.run(immich.run_setup(False))
+    assert immich._job["can_take_over"]
+    asyncio.run(immich.run_setup(False, take_over=True))
+    assert immich._job["error"] is None, immich._job["error"]
+    options = home.addons[f"{REPO}_immich"]["options"]
+    assert options["data_location"] == f"/mnt/{UUID}/.immich" and options["DISABLE_MACHINE_LEARNING"] is True
+    assert immich.ready() and f"{REPO}_immich" in immich._load()["installed"]
 
 
 def test_trying_again_after_a_failure_reuses_what_was_installed(home):

@@ -385,7 +385,8 @@ async def _database(repo: str, config: dict) -> tuple:
     return slug, password
 
 
-async def _immich_app(repo: str, uuid: str, db_password: str, search: bool, config: dict) -> str:
+async def _immich_app(repo: str, uuid: str, db_password: str, search: bool, config: dict,
+                     take_over: bool = False) -> str:
     """The Immich add-on, keeping everything in the NAS disk's .immich folder. One installed
     before, by someone else, keeps its own photos where they are: it is never reconfigured."""
     ours = immich_options(uuid)
@@ -393,8 +394,14 @@ async def _immich_app(repo: str, uuid: str, db_password: str, search: bool, conf
     if slug:
         current = (await _info(slug)).get("options") or {}
         if slug not in config.get("installed", []) and current.get("data_location") != ours["data_location"]:
-            raise SetupError("Immich is already installed and keeps its photos elsewhere: "
-                             "NAS Assistant won't move them")
+            if not take_over:
+                _job["can_take_over"] = True  # the page offers it, with its own warning
+                raise SetupError("Immich is already installed and keeps its photos elsewhere: "
+                                 "NAS Assistant won't move them")
+            # The administrator chose it: NAS Assistant manages this Immich from now on. Photos it
+            # kept elsewhere stay there, neither moved nor deleted.
+            log.info("Taking over %s (it kept its photos in %s)", slug, current.get("data_location"))
+            _ours(config, slug)
     else:
         # Without search and faces, the lighter variant: no machine learning at all.
         slug = f"{repo}_{IMMICH_APPS[0] if search else 'immich_noml'}"
@@ -484,10 +491,10 @@ async def _storage_template(config: dict, key: str) -> None:
     await _api("PUT", "/system-config", settings, key=key, config=config)
 
 
-async def run_setup(search: bool) -> None:
+async def run_setup(search: bool, take_over: bool = False) -> None:
     """Install and connect everything; the page follows the steps in status()."""
     async with _lock:
-        _job.update(running=True, error=None, step=STEPS[0], started=time.monotonic())
+        _job.update(running=True, error=None, step=STEPS[0], started=time.monotonic(), can_take_over=False)
         try:
             disk = nas_disk()
             if disks.state() != "mounted" or not disk["uuid"]:
@@ -500,7 +507,7 @@ async def run_setup(search: bool) -> None:
             _job["step"] = "database"
             db_slug, db_password = await _database(repo, config)
             _job["step"] = "immich"
-            slug = await _immich_app(repo, disk["uuid"], db_password, search, config)
+            slug = await _immich_app(repo, disk["uuid"], db_password, search, config, take_over)
             config.update(addon=slug, database=db_slug)
             config["port"] = ((await _info(slug)).get("network") or {}).get(WEB_PORT)
             if not config["port"]:
@@ -523,7 +530,7 @@ async def run_setup(search: bool) -> None:
             _job["running"] = False
 
 
-def start_setup(search: bool) -> None:
+def start_setup(search: bool, take_over: bool = False) -> None:
     if _job["running"]:
         raise HTTPException(409, "Immich is being set up")
     if ready():
@@ -531,7 +538,7 @@ def start_setup(search: bool) -> None:
     if disks.state() != "mounted":
         raise HTTPException(503, "NAS disk not available")
     global _task
-    _task = asyncio.get_running_loop().create_task(run_setup(search))
+    _task = asyncio.get_running_loop().create_task(run_setup(search, take_over))
 
 
 async def connect_with_key(key: str) -> None:
@@ -657,6 +664,7 @@ async def status(user: User, lan_ip: str) -> dict:
         "step": _job["step"] if setup in ("installing", "failed") else None,
         "steps": list(STEPS),
         "error": _job["error"] if setup == "failed" else None,
+        "can_take_over": setup == "failed" and bool(_job.get("can_take_over")),
         "can_install": bool(TOKEN) and user.is_admin,
         "active": bool(account),
         "email": (account or {}).get("email"),

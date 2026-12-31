@@ -184,8 +184,10 @@ async def immich_status(user: User = Depends(current_user)):
 @app.post("/api/immich/setup")
 async def immich_setup(request: Request, user: User = Depends(admin_user)):
     """Install and set up Postgres and Immich (a few minutes: the page follows the steps)."""
-    (search,) = await _fields(request, "search", optional=("search",))
-    immich.start_setup(search.lower() in ("1", "true", "on", "yes"))
+    search, take_over = await _fields(request, "search", "take_over", optional=("search", "take_over"))
+    yes = ("1", "true", "on", "yes")
+    # take_over: an Immich already installed is managed by NAS Assistant from now on (asked in the page)
+    immich.start_setup(search.lower() in yes, take_over.lower() in yes)
     return {"ok": True}
 
 
