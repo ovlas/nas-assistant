@@ -345,12 +345,24 @@ async def _start(slug: str) -> None:
         await _sv("POST", f"/addons/{slug}/start", timeout=600)
 
 
+async def _restart(slug: str) -> None:
+    """Start it, or restart it if it runs: an add-on reads its options only when it starts."""
+    if (await _info(slug)).get("state") == "started":
+        await _sv("POST", f"/addons/{slug}/restart", timeout=600)
+    else:
+        await _sv("POST", f"/addons/{slug}/start", timeout=600)
+
+
 async def _log_tail(slug: str, lines: int = 6) -> str:
     try:
         async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {TOKEN}"},
                                          timeout=aiohttp.ClientTimeout(total=15)) as session:
-            async with session.get(f"{SUPERVISOR}/addons/{slug}/logs", headers={"Accept": "text/plain"}) as resp:
-                text = await resp.text()
+            # Since the add-on last started: older lines tell about older tries (and older passwords).
+            async with session.get(f"{SUPERVISOR}/addons/{slug}/logs/latest", headers={"Accept": "text/plain"}) as resp:
+                text = await resp.text() if resp.status == 200 else ""
+            if not text:
+                async with session.get(f"{SUPERVISOR}/addons/{slug}/logs", headers={"Accept": "text/plain"}) as resp:
+                    text = await resp.text()
     except Exception:
         return ""
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)
@@ -525,7 +537,7 @@ async def run_setup(search: bool, take_over: bool = False) -> None:
                 raise SetupError("The Immich web port is turned off in its Network settings")
             _save(config)
             _job["step"] = "starting"
-            await _start(slug)
+            await _restart(slug)  # with the options just set (a running Immich would keep the old ones)
             await _wait_for_immich(slug, config)
             _job["step"] = "account"
             await _account(config)

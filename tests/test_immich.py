@@ -272,6 +272,19 @@ async def _no_sleep(seconds):
     return None
 
 
+def test_an_immich_already_running_restarts_with_the_new_settings(home):
+    """Seen on a real system: Immich kept running with the old database password."""
+    set_up(home, search=False)
+    light = f"{REPO}_immich_noml"
+    assert home.addons[light]["state"] == "started"
+    config = immich._load()
+    config.pop("api_key")  # set up again, e.g. after Postgres was installed again
+    immich._save(config)
+    home.restarts = 0
+    set_up(home, search=False)
+    assert home.restarts == 1
+
+
 def test_without_search_the_light_immich_is_installed(home):
     set_up(home, search=False)
     app = home.addons[f"{REPO}_immich_noml"]
