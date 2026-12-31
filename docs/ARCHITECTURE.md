@@ -120,6 +120,13 @@ App options: "Wi-Fi only", "only while charging", "only at home".
 - [ ] Per-user quotas
 - [ ] Sensors in HA
 
+**Phase 1.5 — Phone backup with Immich**
+- [x] Install and set up Postgres and Immich from NAS Assistant (manager role), everything on the NAS disk (`.immich`)
+- [x] An Immich account per HA user; their library shown read only as the `Immich` folder of their space
+- [x] Phone guide: QR code to the app stores, values to copy, ticks from Immich's sessions and statistics
+- [ ] "Log in with Home Assistant" in the Immich app (NAS Assistant as an OAuth/OIDC provider): no password to type
+- [ ] Photos already on the NAS in Immich too (read-only external library per user)
+
 **Phase 2 — Mobile app**
 - [ ] Login with HA, automatic route choice (LAN/Tailscale/HA)
 - [ ] Automatic camera roll backup in the background (iOS and Android)

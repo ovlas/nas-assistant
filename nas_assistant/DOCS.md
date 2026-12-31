@@ -200,16 +200,60 @@ Configuration tab, then save and restart). The Backup card on the Home page unlo
 Not copied: thumbnails (rebuilt automatically), Recently deleted, uploads still in progress.
 Use two different physical disks: two partitions of the same disk don't protect from a disk failure.
 
-## Phones: backup in the background
+## Phone backup with Immich
+
+The easiest way to back up an iPhone or an Android phone: the free **Immich** app, from the App Store or Google
+Play. It sends every new photo and video in the background, on its own. NAS Assistant installs Immich for you, makes
+an account for each person and puts their photos in their own space.
+
+**Install it** (a Home Assistant administrator, once): on the Home page, **Phone backup → Install Immich**.
+NAS Assistant adds the [alexbelgium repository](https://github.com/alexbelgium/hassio-addons) to the add-on store,
+installs the **Postgres** and **Immich** add-ons, sets them up with passwords of their own and starts them. It
+takes a few minutes (about 2 GB to download); the card shows each step, and you can leave the page meanwhile.
+
+- **Search and faces** (on by default with 6 GB of memory or more): Immich finds photos by what is in them and
+  groups people's faces. It needs memory: with less than 8 GB, or with Frigate and other heavy add-ons on the same
+  machine, leave it off. Without it, the lighter Immich add-on (no machine learning) is installed.
+- Immich needs the NAS disk formatted as **ext4** or **exFAT**. NTFS isn't offered: the disk is used by two
+  add-ons at once, and that isn't safe with NTFS.
+- An Immich add-on you already installed yourself is never changed, nor are its photos moved.
+
+**Turn it on for you** (each person): **Phone backup → Turn on for me**. A guide shows four steps on the phone:
+
+1. Scan the code with the phone camera: it opens the Immich app in the App Store or Google Play.
+2. In Immich type the server address shown (e.g. `http://192.168.1.10:8181`, the phone on the home Wi-Fi).
+3. Log in with the email and password shown. Copy the password: it is shown once. **New password** makes another.
+4. Tap the cloud at the top of Immich, choose the albums to back up and turn backup on.
+
+The page ticks off the last steps by itself: *Phone connected* when the app logs in, then *All set* with how many
+photos and videos already arrived.
+
+**Where the photos go.** Immich files them by year and month, and they appear in the **Immich** folder of your
+space (`Immich/2026/12/IMG_0001.HEIC`), so they are in your Photos, your collections and the nightly backup like
+everything else. That folder is **read only** in NAS Assistant: delete or edit those photos in the Immich app, or
+Immich would lose track of them. Copy a photo elsewhere if you want to keep it in another folder.
+
+**How it works.** Everything Immich keeps is in the hidden `.immich` folder at the top of the NAS disk, and only
+that folder is given to Immich (its `localdisks` option): the rest of the disk stays out of its sight. Immich's
+database lives in the Postgres add-on, and Immich keeps a copy of it every night in `.immich/backups`, which the
+nightly backup copies too. The Immich administrator account belongs to NAS Assistant; its key is kept in the
+add-on's `/data`. Installing add-ons takes the Supervisor's *manager* role: NAS Assistant uses it only when an
+administrator presses **Install Immich**.
+
+**Away from home**: the Immich app can switch address by itself. In its settings add the home address for the
+home Wi-Fi and, for outside, an address that reaches port 8181 of Home Assistant: Tailscale is the simplest
+(`http://<Tailscale name of Home Assistant>:8181`).
+
+## Phones: other ways to upload
 
 Web pages can't upload in the background on phones: the browser pauses them as soon as the screen locks.
 
 **With the Home Assistant app only**: open NAS Assistant from its sidebar and upload as usual. The screen stays on
 while uploading (where the phone allows it); if you leave the app, the upload pauses and continues by itself from
-where it stopped when you come back. Automatic camera-roll backup needs the NAS Assistant app.
+where it stopped when you come back. For automatic camera-roll backup use Immich (above).
 
-**With the NAS Assistant app (iPhone and Android, coming soon)**: on the Home page open
-**iPhone and devices → Connect a phone** and scan the QR code with the app. The code works once and for
+**With the NAS Assistant app (beta, not in the stores)**: on the Home page open
+**iPhone and devices → NAS Assistant app (beta)** and scan the QR code with the app. The code works once and for
 10 minutes only; the key it is exchanged for goes straight into the phone's secure storage and never appears on
 screen. Each phone can be disconnected from the same card.
 
@@ -284,7 +328,11 @@ users/<Home Assistant user id>/   private spaces
 family/                           shared with everyone
 .trash/                           deleted items
 .nas_assistant/                   thumbnails and photo index (can be deleted, they are rebuilt)
+.immich/                          Immich's own files, when it is installed (only this folder is given to Immich)
 ```
+
+Each person's Immich photos are in `.immich/library/<Home Assistant user id>/` and show up as the `Immich`
+folder of their space.
 
 ## Options
 

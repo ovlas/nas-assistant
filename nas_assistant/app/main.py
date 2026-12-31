@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlencode, quote
 
-from . import albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, media, pieces, plugplay, rawdisk, storage, tv
+from . import albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, storage, tv
 from .auth import User, admin_user, avatar, current_user
 from .kinds import media_kind
 
@@ -99,6 +99,12 @@ async def find_home_address():
 
 
 @app.on_event("startup")
+def show_immich_folders():
+    # The Immich folder of each user who has one appears, read only, in their space.
+    immich.on_start()
+
+
+@app.on_event("startup")
 def keep_temp_files_on_nas_disk():
     """Uploads are buffered in temp files: keep them on the NAS disk, not on Home Assistant's."""
     if disks.state() == "mounted":
@@ -148,6 +154,78 @@ def _pairing_qr(code: str) -> dict:
     segno.make(text, error="m").save(svg, kind="svg", scale=6, border=2, dark="#0b1f4d", xmldecl=False, svgns=True,
                                      omitsize=True)
     return {"qr": text, "qr_svg": svg.getvalue().decode()}
+
+
+def _qr_svg(text: str) -> str:
+    svg = io.BytesIO()
+    segno.make(text, error="m").save(svg, kind="svg", scale=6, border=2, dark="#0b1f4d", xmldecl=False, svgns=True,
+                                     omitsize=True)
+    return svg.getvalue().decode()
+
+
+# --- Photos and videos from the phone, with Immich -------------------------------
+
+def _lan_ip() -> str:
+    return LAN_IP_URL.removeprefix("http://").rsplit(":", 1)[0] if LAN_IP_URL else ""
+
+
+def _app_qr() -> dict:
+    """A QR code a phone camera opens: it goes to the Immich app in the App Store or Google Play."""
+    base = LAN_IP_URL or PUBLIC_URL
+    text = f"{base}/immich/app" if base else immich.APPS["ios"]
+    return {"app_qr": text, "app_qr_svg": _qr_svg(text)}
+
+
+@app.get("/api/immich")
+async def immich_status(user: User = Depends(current_user)):
+    return {**await immich.status(user, _lan_ip()), **_app_qr()}
+
+
+@app.post("/api/immich/setup")
+async def immich_setup(request: Request, user: User = Depends(admin_user)):
+    """Install and set up Postgres and Immich (a few minutes: the page follows the steps)."""
+    (search,) = await _fields(request, "search", optional=("search",))
+    immich.start_setup(search.lower() in ("1", "true", "on", "yes"))
+    return {"ok": True}
+
+
+@app.post("/api/immich/key")
+async def immich_key(request: Request, user: User = Depends(admin_user)):
+    """Connect an Immich set up by hand, with an administrator's API key."""
+    (key,) = await _fields(request, "key")
+    await immich.connect_with_key(key)
+    return {"ok": True}
+
+
+@app.post("/api/immich/activate")
+async def immich_activate(user: User = Depends(current_user)):
+    """An Immich account for me: what to type in the app, shown once."""
+    return {**await immich.activate(user, _lan_ip()), **_app_qr()}
+
+
+@app.post("/api/immich/password")
+async def immich_password(user: User = Depends(current_user)):
+    return {**await immich.new_password(user, _lan_ip()), **_app_qr()}
+
+
+_APP_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Immich</title>
+<style>body{{font:17px -apple-system,system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;
+background:#f5f5f7;color:#1d1d1f}}main{{text-align:center;padding:24px}}a{{display:block;margin:14px auto;padding:14px 22px;
+border-radius:14px;background:#0a84ff;color:#fff;text-decoration:none;max-width:260px}}
+@media (prefers-color-scheme:dark){{body{{background:#000;color:#f5f5f7}}}}</style></head>
+<body><main><h1>Immich</h1><a href="{ios}">App Store</a><a href="{android}">Google Play</a></main></body></html>"""
+
+
+@app.get("/immich/app", include_in_schema=False)
+def immich_app(request: Request):
+    """Where the QR code leads: the store of the phone that scanned it."""
+    agent = request.headers.get("user-agent", "")
+    if any(word in agent for word in ("iPhone", "iPad", "iPod")):
+        return Response(status_code=307, headers={"Location": immich.APPS["ios"]})
+    if "Android" in agent:
+        return Response(status_code=307, headers={"Location": immich.APPS["android"]})
+    return HTMLResponse(_APP_PAGE.format(**immich.APPS))
 
 
 @app.post("/api/devices/pairing")

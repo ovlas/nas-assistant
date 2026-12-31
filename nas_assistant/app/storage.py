@@ -100,6 +100,21 @@ def disk_roots() -> List[Path]:
     return found
 
 
+# Folders another program keeps, shown read only in a user's own space: user id -> the
+# folder at the top of their space (the Immich folder, see immich.py). Nothing in them can be
+# changed from here, or that program would lose track of its files.
+READ_ONLY: Dict[str, str] = {}
+
+
+def check_writable(user: User, space: str, rel_path: str) -> None:
+    top = READ_ONLY.get(user.id)
+    if not top or space != "personal":
+        return
+    first = rel_path.strip("/").split("/", 1)[0]
+    if first.casefold() == top.casefold():  # exFAT and NTFS don't tell "immich" from "Immich"
+        raise HTTPException(403, f"The {top} folder is kept by {top}: manage these photos in the {top} app")
+
+
 def _require_disk() -> None:
     if disks.state() != "mounted":
         # Never fall back to the main disk.
@@ -374,12 +389,14 @@ def files_by_kind(user: User, space: str, kind: str) -> List[dict]:
 
 def make_dir(user: User, space: str, rel_path: str, name: str) -> None:
     rel = os.path.join(rel_path.strip("/"), _check_name(name))
+    check_writable(user, space, rel)
     if candidates(user, space, rel):
         raise HTTPException(409, "Already exists")
     resolve(user, space, rel).mkdir(parents=True)
 
 
 def save_file(user: User, space: str, rel_path: str, name: str, data: BinaryIO) -> dict:
+    check_writable(user, space, os.path.join(rel_path.strip("/"), name))
     target = resolve(user, space, os.path.join(rel_path.strip("/"), _check_name(name)))
     folder = target.parent
     folder.mkdir(parents=True, exist_ok=True)  # e.g. Foto/2026/11 for gallery uploads
@@ -395,6 +412,7 @@ def upload_plan(user: User, space: str, rel_path: str, name: str, size: int) -> 
     """Before uploading a file: is it already there (same name and size: skip it), was it
     half sent (resume from `offset`), or does another file have its name (use "name (2)")?"""
     name = _check_name(name)
+    check_writable(user, space, os.path.join(rel_path.strip("/"), name))
     stem, suffix = os.path.splitext(name)
     rel = rel_path.strip("/")
     for n in range(1, 1000):
@@ -417,6 +435,7 @@ def chunk_targets(user: User, space: str, rel_path: str, name: str):
     All pieces of an upload go to the same disk: the one where it started."""
     name = _check_name(name)
     rel = rel_path.strip("/")
+    check_writable(user, space, os.path.join(rel, name))
     if any(part.startswith(".") for part in rel.split("/") if part):
         raise HTTPException(400, "Invalid path")  # never into hidden folders (.nas_assistant, .trash…)
     started = candidates(user, space, os.path.join(rel, f".{name}.part"))
@@ -427,6 +446,7 @@ def chunk_targets(user: User, space: str, rel_path: str, name: str):
 
 def _movable(user: User, space: str, rel_path: str) -> List[Path]:
     """Every copy of an item on the disks (a folder can be on several)."""
+    check_writable(user, space, rel_path)
     found = candidates(user, space, rel_path)
     if not rel_path.strip("/") or any(p in {root for _, root in roots(user, space)} for p in found):
         raise HTTPException(400, "Can't change the root folder")
@@ -456,6 +476,8 @@ def move(user: User, space: str, rel_path: str, to_space: str, to_path: str) -> 
     """Move a file or folder to another folder, also between My space and Family.
     On the same disk it is instant; to a folder that only exists on the other disk it is copied."""
     sources = _movable(user, space, rel_path)
+    if to_path.strip("/"):
+        check_writable(user, to_space, to_path)
     folders = [f for f in candidates(user, to_space, to_path) if f.is_dir()]
     if not folders and not to_path.strip("/"):
         folders = [_space_root(user, to_space)]

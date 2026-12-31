@@ -963,14 +963,16 @@ const APP_COLORS = {
   backup: "linear-gradient(135deg, #5e5ce6, #0a84ff)",
   devices: "linear-gradient(135deg, #64d2ff, #30d158)",
   collections: "linear-gradient(135deg, #ffd60a, #ff9f0a)",
+  immich: "linear-gradient(135deg, #fa2921, #ed79b5 40%, #ffb400 70%, #1e83f7)",
 };
 
 async function renderHome() {
   const seq = renderSeq;
   let data, status;
   try {
-    [data, status, state.backup, state.devices, state.collections] = await Promise.all(
-      [api("api/home"), api("api/status"), api("api/backup"), api("api/devices"), api("api/collections")]);
+    [data, status, state.backup, state.devices, state.collections, state.immich] = await Promise.all(
+      [api("api/home"), api("api/status"), api("api/backup"), api("api/devices"), api("api/collections"),
+        api("api/immich").catch(() => null)]);
   } catch (err) {
     return stale(seq) || showEmpty(t("homeLoadError"), err.message);
   }
@@ -978,6 +980,7 @@ async function renderHome() {
   $("home").replaceChildren(
     profileCard(status.usage),
     photosCard(data.photos),
+    immichCard(state.immich),
     filesCard(data.recent),
     familyCard(data.family),
     backupCard(state.backup),
@@ -1016,7 +1019,7 @@ function devicesCard(info) {
   } else {
     body.append(el("p", "card-sub wrap", t("devicesHow")));
   }
-  const add = el("button", "btn primary", t("connectPhone"));
+  const add = el("button", "btn link subtle", t("connectPhone"));
   add.onclick = pairPhone;
   const shortcut = el("button", "btn link subtle", t("shortcutAdvanced"));
   shortcut.onclick = connectPhone;
@@ -1028,6 +1031,174 @@ function devicesCard(info) {
   }
   node.append(body);
   return node;
+}
+
+// --- Photos and videos from the phone, with Immich ------------------------------
+// The free Immich app backs the phone up. NAS Assistant installs Immich, makes each person's
+// account and shows their photos, read only, in the Immich folder of their space.
+
+const IMMICH_STEPS = ["repository", "database", "immich", "starting", "account"];
+let immichPoll;
+let guidePoll;
+
+function immichSubtitle(info) {
+  if (info.setup === "installing") return t("immichInstalling");
+  if (info.setup === "failed") return t("immichFailedSub");
+  if (info.setup !== "ready") return t("immichSub");
+  if (!info.active) return t("immichReadySub");
+  if (!info.running) return t("immichNotRunning");
+  const p = info.progress || {};
+  if (p.photos || p.videos) return t("immichBackedUp", { photos: p.photos, videos: p.videos });
+  return t(p.phone ? "immichPhoneLinked" : "immichWaitingPhone");
+}
+
+function immichCard(info) {
+  if (!info) return document.createDocumentFragment();
+  const admin = state.user && state.user.is_admin;
+  const node = card("immich-card", "phone", APP_COLORS.immich, t("immichTitle"), immichSubtitle(info),
+    info.active ? () => go("personal", "files", info.folder) : null);
+  const body = el("div", "card-body");
+  clearTimeout(immichPoll);
+
+  if (info.setup === "none" || info.setup === "failed") {
+    body.append(el("p", "card-sub wrap", t("immichPitch", { folder: info.folder })));
+    if (info.setup === "failed") body.append(el("p", "notice", tError(info.error || "")));
+    if (!info.can_install) {
+      body.append(el("p", "card-sub wrap", t("askAdmin")));
+    } else {
+      if (!info.disk_ok) body.append(el("p", "notice", t("immichDiskBad", { fstype: info.fstype || "?" })));
+      const search = el("input");
+      search.type = "checkbox";
+      search.checked = info.search_default;
+      const label = el("label", "check-row");
+      const gb = info.memory ? Math.round(info.memory / 1024 ** 3) : 0;
+      label.append(search, el("span", "", t("immichSearch")));
+      body.append(label, el("p", "card-sub wrap", gb ? t("immichSearchHint", { gb }) : t("immichSearchHintNoRam")));
+      const install = el("button", "btn primary", t(info.setup === "failed" ? "immichRetry" : "immichInstall"));
+      install.disabled = !info.disk_ok;
+      install.onclick = async () => {
+        if (!confirm(t("immichConfirmInstall"))) return;
+        install.disabled = true;
+        try { await post("api/immich/setup", { search: search.checked ? "1" : "0" }); }
+        catch (err) { install.disabled = false; return alert(err.message); }
+        refreshImmich();
+      };
+      body.append(install);
+    }
+  } else if (info.setup === "installing") {
+    const steps = el("ol", "steps immich-steps");
+    const at = IMMICH_STEPS.indexOf(info.step);
+    IMMICH_STEPS.forEach((step, i) => {
+      const li = el("li", i < at ? "done" : i === at ? "now" : "", t("immichStep_" + step));
+      steps.append(li);
+    });
+    body.append(steps, el("p", "card-sub wrap", t("immichInstallTime")));
+    immichPoll = setTimeout(refreshImmich, 4000);
+  } else if (!info.active) {
+    body.append(el("p", "card-sub wrap", t("immichActivateText", { folder: info.folder })));
+    if (!info.running) body.append(el("p", "notice", t("immichNotRunningText")));
+    const go_ = el("button", "btn primary", t("immichActivate"));
+    go_.disabled = !info.running;
+    go_.onclick = async () => {
+      go_.disabled = true;
+      try { immichGuide(await post("api/immich/activate", {})); }
+      catch (err) { go_.disabled = false; alert(err.message); }
+    };
+    body.append(go_);
+  } else {
+    const facts = el("ul", "facts");
+    facts.append(el("li", "", t("immichAccount", { email: info.email })),
+      el("li", "", t("immichFolderFact", { folder: info.folder })));
+    body.append(facts);
+    if (!info.running) body.append(el("p", "notice", t("immichNotRunningText")));
+    const guide = el("button", "btn primary", t("immichGuideButton"));
+    guide.onclick = () => immichGuide(null);
+    const open = el("button", "btn link subtle", t("immichOpenFolder", { folder: info.folder }));
+    open.onclick = () => go("personal", "files", info.folder);
+    body.append(guide, open);
+  }
+  node.append(body);
+  return node;
+}
+
+async function refreshImmich() {
+  if (state.view !== "home") return;
+  try {
+    state.immich = await api("api/immich");
+    const old = document.querySelector(".immich-card");
+    if (old && state.view === "home") old.replaceWith(immichCard(state.immich));
+  } catch { immichPoll = setTimeout(refreshImmich, 8000); }
+}
+
+// The phone, step by step: get the app, type the address, log in, turn backup on.
+// The last steps tick themselves off: Immich tells when the phone logged in and sent photos.
+function immichGuide(creds) {
+  const info = state.immich || {};
+  const dialog = $("device-dialog");
+  clearInterval(guidePoll);
+  const qr = el("div", "qr");
+  qr.innerHTML = (creds && creds.app_qr_svg) || info.app_qr_svg || "";  // SVG made by the server
+  const stores = el("div", "store-links");
+  for (const [key, label] of [["ios", "App Store"], ["android", "Google Play"]]) {
+    const link = el("a", "btn", label);
+    link.href = (info.apps || {})[key] || "#";
+    link.target = "_blank";
+    link.rel = "noopener";
+    stores.append(link);
+  }
+  const steps = el("ol", "steps guide-steps");
+  const step = (text, ...extra) => {
+    const li = el("li");
+    li.append(el("div", "", text), ...extra);
+    steps.append(li);
+    return li;
+  };
+  step(t("immichGuide1"), qr, stores);
+  step(t("immichGuide2"), copyField(t("immichServer"), (creds && creds.server) || info.server || ""));
+  const email = (creds && creds.email) || info.email || "";
+  if (creds && creds.password) {
+    step(t("immichGuide3"), copyField(t("immichEmail"), email), copyField(t("immichPassword"), creds.password));
+  } else {
+    const again = el("button", "btn", t("immichNewPassword"));
+    again.onclick = async () => {
+      if (!confirm(t("immichConfirmNewPassword"))) return;
+      try { immichGuide(await post("api/immich/password", {})); } catch (err) { alert(err.message); }
+    };
+    step(t("immichGuide3Again"), copyField(t("immichEmail"), email), again);
+  }
+  const phoneStep = step(t("immichGuide4"));
+  const status = el("p", "pair-status", t("immichWaitingPhone"));
+  const done = el("button", "btn primary", t("done"));
+  done.onclick = () => dialog.close();
+  done.autofocus = true;
+  dialog.replaceChildren(
+    el("h2", "", t("immichGuideTitle")),
+    el("p", "card-sub wrap", t(creds && creds.password ? "immichPasswordOnce" : "immichGuideLead")),
+    steps, status, done,
+  );
+  dialog.onclose = () => { clearInterval(guidePoll); render(); };
+  if (!dialog.open) dialog.showModal();
+
+  const tick = async () => {
+    let now;
+    try { now = await api("api/immich"); } catch { return; }
+    state.immich = now;
+    const p = now.progress || {};
+    if (p.photos || p.videos) {
+      status.textContent = t("immichSuccess", { photos: p.photos, videos: p.videos, folder: now.folder });
+      status.classList.add("ok");
+      phoneStep.classList.add("done");
+      steps.querySelectorAll("li").forEach((li) => li.classList.add("done"));
+      clearInterval(guidePoll);
+    } else if (p.phone) {
+      status.textContent = t("immichPhoneLinkedLong");
+      steps.querySelectorAll("li:not(:last-child)").forEach((li) => li.classList.add("done"));
+    } else {
+      status.textContent = now.running === false ? t("immichNotRunning") : t("immichWaitingPhone");
+    }
+  };
+  tick();
+  guidePoll = setInterval(tick, 4000);
 }
 
 // Pair the mobile app: a one-time QR code (10 minutes). The key it is exchanged
@@ -1132,26 +1303,31 @@ async function connectPhone() {
   } catch (err) {
     return alert(err.message);
   }
-  const dialog = $("device-dialog");
-  const field = (label, value) => {
-    const wrap = el("div", "copy-field");
-    const input = el("input");
-    input.readOnly = true;
-    input.value = value;
-    input.onclick = () => input.select();
-    const copy = el("button", "icon-btn");
-    copy.title = t("copy");
-    copy.append(iconEl("copy"));
-    copy.onclick = async () => {
-      input.select();
-      try { await navigator.clipboard.writeText(value); copy.classList.add("done"); }
-      catch { document.execCommand("copy"); }
-    };
-    wrap.append(input, copy);
-    const box = el("label", "copy-label");
-    box.append(el("span", "", label), wrap);
-    return box;
+  showConnect($("device-dialog"), copyField, info, name);
+}
+
+// A value to copy into a phone: shown in full, copied with one tap.
+function copyField(label, value) {
+  const wrap = el("div", "copy-field");
+  const input = el("input");
+  input.readOnly = true;
+  input.value = value;
+  input.onclick = () => input.select();
+  const copy = el("button", "icon-btn");
+  copy.title = t("copy");
+  copy.append(iconEl("copy"));
+  copy.onclick = async () => {
+    input.select();
+    try { await navigator.clipboard.writeText(value); copy.classList.add("done"); }
+    catch { document.execCommand("copy"); }
   };
+  wrap.append(input, copy);
+  const box = el("label", "copy-label");
+  box.append(el("span", "", label), wrap);
+  return box;
+}
+
+function showConnect(dialog, field, info, name) {
   const url = `${info.public_url || info.lan_url}/api/device/upload`;
   const steps = el("ol", "steps");
   for (const key of ["step1", "step2", "step3", "step4", "step5"]) steps.append(el("li", "", t(key)));

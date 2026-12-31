@@ -1,0 +1,665 @@
+"""Photos and videos from the phone with Immich, set up and connected by NAS Assistant.
+
+Immich (the community add-on by alexbelgium) does the phone side: its app for iPhone and
+Android backs up photos and videos in the background. NAS Assistant does the rest:
+
+- it installs the Postgres and Immich add-ons, with passwords of their own, and has Immich
+  keep everything on the NAS disk, in the ".immich" folder at its top. Only that folder is
+  given to Immich: the rest of the disk stays out of its sight;
+- it makes the Immich administrator account and keeps its key here, in /data;
+- it gives a Home Assistant user an Immich account when they ask for one. Immich files their
+  photos in .immich/library/<their HA user id>/<year>/<month>/, and that folder shows up,
+  read only, as "Immich" in their own space: in their gallery, their collections and the
+  nightly backup, like everything else.
+
+Nothing here ever deletes a photo. Immich only works with ext4 and exFAT NAS disks: an NTFS
+disk mounted by two add-ons at once is not safe.
+"""
+
+import asyncio
+import json
+import logging
+import os
+import re
+import secrets
+import subprocess
+import time
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import aiohttp
+from fastapi import HTTPException
+
+from . import disks, storage
+from .auth import User
+
+log = logging.getLogger("uvicorn.error")
+
+REPOSITORY = "https://github.com/alexbelgium/hassio-addons"
+# The Immich add-on comes in variants; any of them installed is used as is.
+IMMICH_APPS = ("immich", "immich_noml", "immich_openvino", "immich_cuda")
+DATABASE_APPS = ("postgres_latest", "postgres_15")
+FOLDER = "Immich"  # the folder in each user's space
+DATA = ".immich"  # Immich's own folder, at the top of the NAS disk
+TEMPLATE = "{{y}}/{{MM}}/{{filename}}"  # where Immich files each photo: 2026/12/IMG_0001.HEIC
+WEB_PORT = "8080/tcp"
+SUPPORTED_FS = ("ext4", "exfat")
+ML_MEMORY = 6 * 1024 ** 3  # below this, search and faces start off (they need memory)
+ADMIN_EMAIL = "admin@nas-assistant.local"
+EMAIL_DOMAIN = "nas-assistant.local"
+APPS = {
+    "ios": "https://apps.apple.com/app/immich/id1613945652",
+    "android": "https://play.google.com/store/apps/details?id=app.alextran.immich",
+}
+CONFIG_FILE = Path(os.environ.get("NAS_IMMICH_FILE", "/data/immich.json"))
+SUPERVISOR = "http://supervisor"
+TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+URL_OVERRIDE = os.environ.get("NAS_IMMICH_URL", "")  # tests and local development
+REAL_MOUNTS = os.environ.get("NAS_IMMICH_MOUNTS", "1") != "0"
+JOB_TIMEOUT = 45 * 60  # installing pulls images of a few GB
+START_TIMEOUT = 20 * 60
+
+
+class SetupError(Exception):
+    """A step of the setup that went wrong, said in a way the page can show."""
+
+
+# --- Saved state --------------------------------------------------------------
+
+def _load() -> dict:
+    try:
+        data = json.loads(CONFIG_FILE.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(data: dict) -> None:
+    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    os.chmod(tmp, 0o600)  # it holds the Immich keys
+    os.replace(tmp, CONFIG_FILE)
+
+
+def ready() -> bool:
+    return bool(_load().get("api_key"))
+
+
+def linked(user_id: str) -> Optional[dict]:
+    return (_load().get("users") or {}).get(user_id)
+
+
+# --- The NAS disk, as Immich sees it -------------------------------------------
+
+def _blkid(device: str, tag: str) -> str:
+    try:
+        return subprocess.run(["blkid", "-p", "-s", tag, "-o", "value", device],
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def nas_disk() -> Dict[str, str]:
+    """UUID and filesystem of the NAS disk partition."""
+    device = os.environ.get("NAS_DEVICE", "")
+    if not device:
+        return {"uuid": "", "fstype": ""}
+    return {"uuid": _blkid(device, "UUID"), "fstype": _blkid(device, "TYPE")}
+
+
+def memory() -> int:
+    """Memory of the machine, in bytes (the container sees the host's)."""
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def data_dir() -> Path:
+    return disks.NAS_ROOT / DATA
+
+
+def immich_options(uuid: str) -> Dict[str, str]:
+    """Where Immich keeps everything: only the .immich folder of the NAS disk is given to it,
+    seen inside the Immich add-on as /mnt/<uuid>/.immich."""
+    return {"localdisks": f"{uuid}/{DATA}", "data_location": f"/mnt/{uuid}/{DATA}"}
+
+
+# --- Each user's Immich folder, shown read only in their space -----------------
+
+def _library(user_id: str) -> Path:
+    return data_dir() / "library" / user_id
+
+
+def _mountpoint(user_id: str) -> Path:
+    return storage.disk_roots()[0] / "users" / user_id / FOLDER
+
+
+def _mounts() -> List[str]:
+    try:
+        lines = Path("/proc/self/mounts").read_text().splitlines()
+    except OSError:
+        return []
+    # Spaces and the like are written as octal escapes (\040).
+    return [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), line.split()[1])
+            for line in lines if len(line.split()) > 1]
+
+
+def _is_mounted(path: Path) -> bool:
+    return str(path) in _mounts()
+
+
+def show_folder(user_id: str) -> bool:
+    """Show the user's Immich library as the "Immich" folder of their space, read only."""
+    storage.READ_ONLY[user_id] = FOLDER
+    if disks.state() != "mounted":
+        return False
+    source, target = _library(user_id), _mountpoint(user_id)
+    try:
+        source.mkdir(parents=True, exist_ok=True)
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as err:
+        log.warning("Immich folder for %s: %s", user_id, err)
+        return False
+    if not REAL_MOUNTS or _is_mounted(target):
+        return True
+    for cmd in (["mount", "--bind", str(source), str(target)],
+                ["mount", "-o", "remount,bind,ro", str(target)]):
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            log.warning("Can't show the Immich folder of %s: %s", user_id, result.stderr.strip())
+            if cmd[1] != "--bind":
+                subprocess.run(["umount", str(target)], capture_output=True)  # never writable
+            return False
+    return True
+
+
+def hide_folders() -> None:
+    """Before the NAS disk is unmounted: the Immich folders are mounted inside it."""
+    if not REAL_MOUNTS:
+        return
+    for user_id in _load().get("users") or {}:
+        try:
+            target = _mountpoint(user_id)
+        except Exception:
+            continue
+        if _is_mounted(target):
+            subprocess.run(["umount", "-l", str(target)], capture_output=True)
+
+
+def on_start() -> None:
+    """At startup: the Immich folders of the users who have one appear in their spaces."""
+    for user_id in _load().get("users") or {}:
+        show_folder(user_id)
+
+
+def _folder_in_the_way(user_id: str) -> bool:
+    """A folder of the user's own named Immich, with files in it: never hidden under ours."""
+    target = _mountpoint(user_id)
+    if not target.is_dir() or _is_mounted(target):
+        return False
+    return any(target.iterdir())
+
+
+# --- Talking to the Supervisor and to Immich -----------------------------------
+
+async def _sv(method: str, path: str, body: Optional[dict] = None, timeout: float = 60) -> object:
+    """A Supervisor call; its "data", or SetupError with its message."""
+    if not TOKEN:
+        raise SetupError("Home Assistant is not reachable")
+    try:
+        async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {TOKEN}"},
+                                         timeout=aiohttp.ClientTimeout(total=timeout)) as session:
+            async with session.request(method, f"{SUPERVISOR}{path}", json=body) as resp:
+                data = await resp.json(content_type=None) or {}
+                if resp.status >= 300 or data.get("result") == "error":
+                    raise SetupError(data.get("message") or f"Home Assistant refused {path}")
+                return data.get("data")
+    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        raise SetupError(f"Home Assistant is not reachable ({err.__class__.__name__})")
+
+
+def _url(config: Optional[dict] = None) -> str:
+    if URL_OVERRIDE:
+        return URL_OVERRIDE.rstrip("/")
+    port = (config or _load()).get("port") or 8181
+    return f"http://127.0.0.1:{port}"  # host network: the port Immich has on the host
+
+
+class ImmichError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+async def _api(method: str, path: str, body: Optional[dict] = None, *, key: str = "", token: str = "",
+               config: Optional[dict] = None, timeout: float = 30) -> object:
+    headers = {}
+    if key:
+        headers["x-api-key"] = key
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
+            async with session.request(method, f"{_url(config)}/api{path}", json=body, headers=headers) as resp:
+                text = await resp.text()
+                data = json.loads(text) if text else None
+                if resp.status >= 300:
+                    message = data.get("message") if isinstance(data, dict) else text
+                    if isinstance(message, list):
+                        message = "; ".join(map(str, message))
+                    raise ImmichError(resp.status, str(message or resp.reason))
+                return data
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+        raise ImmichError(0, f"Immich is not reachable ({err.__class__.__name__})")
+
+
+async def _admin(method: str, path: str, body: Optional[dict] = None) -> object:
+    config = _load()
+    if not config.get("api_key"):
+        raise HTTPException(409, "Immich is not set up yet")
+    try:
+        return await _api(method, path, body, key=config["api_key"], config=config)
+    except ImmichError as err:
+        log.warning("Immich %s %s: %s", method, path, err)
+        raise HTTPException(503 if err.status in (0, 502, 503) else 502, f"Immich: {err}")
+
+
+# --- Setup: add-ons, options, the administrator account ------------------------
+
+STEPS = ("repository", "database", "immich", "starting", "account")
+_job: Dict[str, object] = {"running": False, "step": None, "error": None, "started": 0.0}
+_lock = asyncio.Lock()
+_task: Optional[asyncio.Task] = None  # kept, or the event loop could drop the running setup
+
+
+def _norm(url: str) -> str:
+    return (url or "").lower().rstrip("/").removesuffix(".git")
+
+
+async def _repository() -> str:
+    """The alexbelgium repository's slug in the add-on store, adding it if needed."""
+    for attempt in range(2):
+        for repo in await _sv("GET", "/store/repositories") or []:
+            if _norm(repo.get("source") or repo.get("url")) == _norm(REPOSITORY):
+                return repo["slug"]
+        if attempt == 0:
+            await _sv("POST", "/store/repositories", {"repository": REPOSITORY}, timeout=300)
+    raise SetupError("The add-on repository could not be added")
+
+
+async def _installed(repo: str, names) -> Optional[str]:
+    for name in names:
+        try:
+            info = await _sv("GET", f"/store/addons/{repo}_{name}")
+        except SetupError:
+            continue
+        if info and info.get("installed"):
+            return f"{repo}_{name}"
+    return None
+
+
+async def _install(slug: str) -> None:
+    started = await _sv("POST", f"/store/addons/{slug}/install", {"background": True}, timeout=JOB_TIMEOUT)
+    job_id = (started or {}).get("job_id") if isinstance(started, dict) else None
+    deadline = time.monotonic() + JOB_TIMEOUT
+    while job_id:
+        job = await _sv("GET", f"/jobs/{job_id}") or {}
+        if job.get("done"):
+            errors = job.get("errors") or []
+            if errors:
+                raise SetupError("; ".join(str(e.get("message", e)) for e in errors))
+            return
+        if time.monotonic() > deadline:
+            raise SetupError("Installing took too long: check the add-on store")
+        await asyncio.sleep(3)
+
+
+async def _info(slug: str) -> dict:
+    return await _sv("GET", f"/addons/{slug}/info") or {}
+
+
+async def _set_options(slug: str, changes: dict) -> None:
+    options = dict((await _info(slug)).get("options") or {})
+    options.update(changes)
+    await _sv("POST", f"/addons/{slug}/options", {"options": options, "boot": "auto"})
+
+
+async def _start(slug: str) -> None:
+    if (await _info(slug)).get("state") != "started":
+        await _sv("POST", f"/addons/{slug}/start", timeout=600)
+
+
+async def _log_tail(slug: str, lines: int = 6) -> str:
+    try:
+        async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {TOKEN}"},
+                                         timeout=aiohttp.ClientTimeout(total=15)) as session:
+            async with session.get(f"{SUPERVISOR}/addons/{slug}/logs", headers={"Accept": "text/plain"}) as resp:
+                text = await resp.text()
+    except Exception:
+        return ""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    return "\n".join(line for line in text.splitlines()[-lines:] if line.strip())
+
+
+def _secret(n: int = 24) -> str:
+    return secrets.token_urlsafe(n)
+
+
+def _password() -> str:
+    """Easy to type on a phone: four groups of four letters and digits, no look-alikes."""
+    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+    return "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(4))
+
+
+async def _database(repo: str, config: dict) -> tuple:
+    """Postgres for Immich: the one already installed (its password is kept), or a new one."""
+    slug = await _installed(repo, DATABASE_APPS)
+    if slug:
+        password = (await _info(slug)).get("options", {}).get("POSTGRES_PASSWORD")
+        if not password:
+            raise SetupError("The Postgres add-on has no password set")
+    else:
+        slug = f"{repo}_{DATABASE_APPS[0]}"
+        await _install(slug)
+        _ours(config, slug)
+        password = _secret()
+        # Used only when the database is first created: set before the first start.
+        await _set_options(slug, {"POSTGRES_PASSWORD": password})
+    await _start(slug)
+    return slug, password
+
+
+async def _immich_app(repo: str, uuid: str, db_password: str, search: bool, config: dict) -> str:
+    """The Immich add-on, keeping everything in the NAS disk's .immich folder. One installed
+    before, by someone else, keeps its own photos where they are: it is never reconfigured."""
+    ours = immich_options(uuid)
+    slug = await _installed(repo, IMMICH_APPS)
+    if slug:
+        current = (await _info(slug)).get("options") or {}
+        if slug not in config.get("installed", []) and current.get("data_location") != ours["data_location"]:
+            raise SetupError("Immich is already installed and keeps its photos elsewhere: "
+                             "NAS Assistant won't move them")
+    else:
+        # Without search and faces, the lighter variant: no machine learning at all.
+        slug = f"{repo}_{IMMICH_APPS[0] if search else 'immich_noml'}"
+        await _install(slug)
+        _ours(config, slug)
+    timezone = ""
+    try:
+        timezone = (await _sv("GET", "/info") or {}).get("timezone") or ""
+    except SetupError:
+        pass
+    changes = {
+        **ours,
+        "DB_HOSTNAME": "homeassistant.local",  # the add-on turns it into the host address
+        "DB_PORT": 5432,
+        "DB_USERNAME": "postgres",
+        "DB_PASSWORD": db_password,
+        "DB_DATABASE_NAME": "immich",
+        "DISABLE_MACHINE_LEARNING": not search,
+    }
+    if not config.get("jwt_set"):
+        changes["JWT_SECRET"] = _secret(32)  # the add-on's default one is public
+    if timezone:
+        changes["TZ"] = timezone
+    await _set_options(slug, changes)
+    config["jwt_set"] = True
+    return slug
+
+
+def _ours(config: dict, slug: str) -> None:
+    """Remember the add-ons NAS Assistant installed: only those it may set up again."""
+    installed = config.setdefault("installed", [])
+    if slug not in installed:
+        installed.append(slug)
+    _save(config)
+
+
+async def _wait_for_immich(slug: str, config: dict) -> None:
+    """Until Immich answers and writes on the NAS disk (its .immich marker files)."""
+    marker = data_dir() / "upload" / ".immich"
+    started = time.monotonic()
+    deadline = started + START_TIMEOUT
+    answered_at = None
+    while time.monotonic() < deadline:
+        info = await _info(slug)
+        if info.get("state") in ("error", "stopped") and time.monotonic() - started > 30:
+            tail = await _log_tail(slug)
+            raise SetupError("Immich stopped" + (f":\n{tail}" if tail else ""))
+        try:
+            await _api("GET", "/server/ping", config=config, timeout=5)
+            answered_at = answered_at or time.monotonic()
+        except ImmichError:
+            pass
+        if answered_at and marker.exists():
+            return
+        if answered_at and time.monotonic() - answered_at > 120:
+            raise SetupError("Immich started, but not on the NAS disk: check its localdisks option")
+        await asyncio.sleep(5)
+    raise SetupError("Immich took too long to start: check its log")
+
+
+async def _account(config: dict) -> None:
+    """The administrator account (NAS Assistant's own) and its key; files go by year and month."""
+    server = await _api("GET", "/server/config", config=config) or {}
+    if server.get("isInitialized"):
+        if not config.get("admin_password"):
+            raise SetupError("This Immich already has an administrator: connect it with an API key")
+    else:
+        config["admin_password"] = _secret()
+        _save(config)  # kept before Immich has it: a setup cut short logs in again next time
+        await _api("POST", "/auth/admin-sign-up", {"email": ADMIN_EMAIL, "name": "NAS Assistant",
+                                                   "password": config["admin_password"]}, config=config)
+    login = await _api("POST", "/auth/login", {"email": ADMIN_EMAIL, "password": config["admin_password"]},
+                       config=config) or {}
+    created = await _api("POST", "/api-keys", {"name": "NAS Assistant", "permissions": ["all"]},
+                         token=login.get("accessToken", ""), config=config) or {}
+    key = created.get("secret", "")
+    if not key:
+        raise SetupError("Immich gave no API key")
+    await _storage_template(config, key)
+    config["api_key"] = key  # saved by the caller: from now on Immich counts as set up
+
+
+async def _storage_template(config: dict, key: str) -> None:
+    settings = await _api("GET", "/system-config", key=key, config=config) or {}
+    settings["storageTemplate"] = {**(settings.get("storageTemplate") or {}),
+                                   "enabled": True, "hashVerificationEnabled": True, "template": TEMPLATE}
+    await _api("PUT", "/system-config", settings, key=key, config=config)
+
+
+async def run_setup(search: bool) -> None:
+    """Install and connect everything; the page follows the steps in status()."""
+    async with _lock:
+        _job.update(running=True, error=None, step=STEPS[0], started=time.monotonic())
+        try:
+            disk = nas_disk()
+            if disks.state() != "mounted" or not disk["uuid"]:
+                raise SetupError("NAS disk not available")
+            if disk["fstype"] not in SUPPORTED_FS:
+                raise SetupError("Immich needs an ext4 or exFAT NAS disk")
+            data_dir().mkdir(parents=True, exist_ok=True)  # Immich gets only this folder
+            config = _load()
+            repo = await _repository()
+            _job["step"] = "database"
+            db_slug, db_password = await _database(repo, config)
+            _job["step"] = "immich"
+            slug = await _immich_app(repo, disk["uuid"], db_password, search, config)
+            config.update(addon=slug, database=db_slug)
+            config["port"] = ((await _info(slug)).get("network") or {}).get(WEB_PORT)
+            if not config["port"]:
+                raise SetupError("The Immich web port is turned off in its Network settings")
+            _save(config)
+            _job["step"] = "starting"
+            await _start(slug)
+            await _wait_for_immich(slug, config)
+            _job["step"] = "account"
+            await _account(config)
+            config["since"] = int(time.time())
+            _save(config)
+        except (SetupError, ImmichError) as err:
+            log.warning("Immich setup, step %s: %s", _job["step"], err)
+            _job["error"] = str(err)
+        except Exception as err:  # never leave the page waiting forever
+            log.exception("Immich setup failed")
+            _job["error"] = str(err) or err.__class__.__name__
+        finally:
+            _job["running"] = False
+
+
+def start_setup(search: bool) -> None:
+    if _job["running"]:
+        raise HTTPException(409, "Immich is being set up")
+    if ready():
+        raise HTTPException(409, "Immich is already set up")
+    if disks.state() != "mounted":
+        raise HTTPException(503, "NAS disk not available")
+    global _task
+    _task = asyncio.get_running_loop().create_task(run_setup(search))
+
+
+async def connect_with_key(key: str) -> None:
+    """An Immich that NAS Assistant didn't set up (or set up before its settings were lost):
+    connect it with an administrator's API key, if it keeps its files on the NAS disk."""
+    key = key.strip()
+    if not key:
+        raise HTTPException(400, "Paste an API key")
+    try:
+        repo = await _repository()
+        slug = await _installed(repo, IMMICH_APPS)
+        if not slug:
+            raise SetupError("Immich is not installed")
+        info = await _info(slug)
+    except SetupError as err:
+        raise HTTPException(502, str(err))
+    uuid = nas_disk()["uuid"]
+    if (info.get("options") or {}).get("data_location") != immich_options(uuid)["data_location"]:
+        raise HTTPException(409, "This Immich keeps its photos elsewhere, not on the NAS disk")
+    config = {**_load(), "addon": slug, "port": (info.get("network") or {}).get(WEB_PORT)}
+    try:
+        me = await _api("GET", "/users/me", key=key, config=config) or {}
+    except ImmichError as err:
+        raise HTTPException(400, f"Immich: {err}")
+    if not me.get("isAdmin"):
+        raise HTTPException(400, "The key must belong to an Immich administrator")
+    config["api_key"] = key
+    _save(config)
+
+
+# --- Accounts of the Home Assistant users --------------------------------------
+
+def _email(user: User, taken: set) -> str:
+    base = re.sub(r"[^a-z0-9._-]", "", (user.name or "").lower()).strip(".") or f"user-{user.id[:8]}"
+    email, n = f"{base}@{EMAIL_DOMAIN}", 2
+    while email in taken:
+        email, n = f"{base}{n}@{EMAIL_DOMAIN}", n + 1
+    return email
+
+
+def server_url(lan_ip: str) -> str:
+    port = _load().get("port") or 8181
+    return f"http://{lan_ip or 'homeassistant.local'}:{port}"
+
+
+async def activate(user: User, lan_ip: str) -> dict:
+    """An Immich account for this user; their photos land in their space's Immich folder."""
+    async with _lock:
+        config = _load()
+        if not config.get("api_key"):
+            raise HTTPException(409, "Immich is not set up yet")
+        if (config.get("users") or {}).get(user.id):
+            raise HTTPException(409, "Immich is already active for you")
+        if disks.state() != "mounted":
+            raise HTTPException(503, "NAS disk not available")
+        if _folder_in_the_way(user.id):
+            raise HTTPException(409, "There is already a folder named Immich in your space: rename it first")
+        password = _password()
+        people = await _admin("GET", "/admin/users") or []
+        mine = next((p for p in people if p.get("storageLabel") == user.id), None)
+        if mine:  # an account made before (e.g. before the settings were lost): keep it
+            await _admin("PATCH", f"/admin/users/{mine['id']}", {"password": password, "shouldChangePassword": False})
+        else:
+            mine = await _admin("POST", "/admin/users", {
+                "email": _email(user, {p.get("email") for p in people}),
+                "name": user.display_name or user.name,
+                "password": password,
+                "storageLabel": user.id,
+                "shouldChangePassword": False,
+                "notify": False,
+            }) or {}
+        config = _load()
+        config.setdefault("users", {})[user.id] = {"immich_id": mine.get("id"), "email": mine.get("email")}
+        _save(config)
+    show_folder(user.id)
+    return {"email": mine.get("email"), "password": password, "server": server_url(lan_ip)}
+
+
+async def new_password(user: User, lan_ip: str) -> dict:
+    account = linked(user.id)
+    if not account:
+        raise HTTPException(409, "Immich is not active for you")
+    password = _password()
+    await _admin("PATCH", f"/admin/users/{account['immich_id']}", {"password": password, "shouldChangePassword": False})
+    return {"email": account.get("email"), "password": password, "server": server_url(lan_ip)}
+
+
+async def progress(user: User) -> dict:
+    """How far the user got: is their phone logged in to Immich, and has it sent photos yet?
+    The page ticks the last steps of its guide off with this."""
+    account = linked(user.id)
+    if not account:
+        return {}
+    found = {"phone": None, "photos": 0, "videos": 0}
+    try:
+        sessions = await _admin("GET", f"/admin/users/{account['immich_id']}/sessions") or []
+        phones = [s for s in sessions if s.get("appVersion")]  # the web page has none
+        if phones:
+            newest = max(phones, key=lambda s: s.get("updatedAt") or "")
+            found["phone"] = newest.get("deviceType") or newest.get("deviceOS") or "phone"
+        stats = await _admin("GET", f"/admin/users/{account['immich_id']}/statistics") or {}
+        found["photos"], found["videos"] = stats.get("images", 0), stats.get("videos", 0)
+    except HTTPException:
+        pass  # Immich restarting: the page asks again
+    return found
+
+
+async def _running(config: dict) -> bool:
+    try:
+        await _api("GET", "/server/ping", config=config, timeout=3)
+        return True
+    except ImmichError:
+        return False
+
+
+async def status(user: User, lan_ip: str) -> dict:
+    config = _load()
+    account = (config.get("users") or {}).get(user.id)
+    setup = "ready" if config.get("api_key") else "installing" if _job["running"] else \
+        "failed" if _job["error"] else "none"
+    result = {
+        "setup": setup,
+        "step": _job["step"] if setup in ("installing", "failed") else None,
+        "steps": list(STEPS),
+        "error": _job["error"] if setup == "failed" else None,
+        "can_install": bool(TOKEN) and user.is_admin,
+        "active": bool(account),
+        "email": (account or {}).get("email"),
+        "folder": FOLDER,
+        "apps": APPS,
+    }
+    if setup == "ready":
+        result["running"] = await _running(config)
+        result["server"] = server_url(lan_ip)
+        if account and result["running"]:
+            result["progress"] = await progress(user)
+    elif user.is_admin:
+        disk = nas_disk() if disks.state() == "mounted" else {"uuid": "", "fstype": ""}
+        total = memory()
+        result.update(fstype=disk["fstype"], disk_ok=disk["fstype"] in SUPPORTED_FS,
+                      memory=total, search_default=total >= ML_MEMORY or not total)
+    return result

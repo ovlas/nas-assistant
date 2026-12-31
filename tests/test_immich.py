@@ -1,0 +1,393 @@
+"""Photos from the phone with Immich: NAS Assistant installs it, sets it up, makes the
+accounts, and shows each user's Immich photos read only in their space.
+
+The Supervisor and Immich are fakes here: they answer like the real ones, and remember
+what they were asked."""
+
+import asyncio
+import shutil
+
+import pytest
+
+from conftest import NAS, as_user
+
+from nas_assistant.app import backup, immich, storage
+
+REPO = "db21ed7f"
+UUID = "1a2b-3c4d"
+
+
+class FakeHome:
+    """The Supervisor and the add-on store, and the Immich add-on behind them."""
+
+    def __init__(self):
+        self.repos = [{"slug": "core", "source": "core"}]
+        self.addons = {}  # slug -> {"options", "state", "network"}
+        self.calls = []
+        # Immich itself
+        self.initialized = False
+        self.admin = None
+        self.keys = []
+        self.people = []
+        self.config = {"storageTemplate": {"enabled": False, "hashVerificationEnabled": True, "template": "x"},
+                       "ffmpeg": {"crf": 23}}
+        self.sessions = {}
+        self.stats = {}
+        self.started_on_nas = True
+
+    # --- Supervisor
+    async def sv(self, method, path, body=None, timeout=60):
+        self.calls.append((method, path, body))
+        if path == "/store/repositories":
+            if method == "POST":
+                self.repos.append({"slug": REPO, "source": body["repository"]})
+                return None
+            return self.repos
+        if path == "/info":
+            return {"timezone": "Europe/Rome"}
+        if path.startswith("/store/addons/"):
+            slug = path.split("/")[3]
+            if path.endswith("/install"):
+                name = slug.split("_", 1)[1]
+                defaults = {"POSTGRES_PASSWORD": "homeassistant"} if "postgres" in name else {
+                    "data_location": "/share/immich", "DB_PASSWORD": "homeassistant",
+                    "JWT_SECRET": "public-default", "env_vars": []}
+                self.addons[slug] = {"options": defaults, "state": "stopped",
+                                     "network": {"8080/tcp": 8181} if "immich" in name else {"5432/tcp": 5432}}
+                return {"job_id": "job1"}
+            return {"installed": slug in self.addons}
+        if path.startswith("/jobs/"):
+            return {"done": True, "errors": []}
+        if path.startswith("/addons/"):
+            slug = path.split("/")[2]
+            addon = self.addons[slug]
+            if path.endswith("/info"):
+                return {"options": dict(addon["options"]), "state": addon["state"], "network": addon["network"]}
+            if path.endswith("/options"):
+                addon["options"] = body["options"]
+                return None
+            if path.endswith("/start"):
+                addon["state"] = "started"
+                if "immich" in slug and self.started_on_nas:
+                    (NAS / ".immich" / "upload").mkdir(parents=True, exist_ok=True)
+                    (NAS / ".immich" / "upload" / ".immich").write_text("")
+                return None
+        raise immich.SetupError(f"unexpected {method} {path}")
+
+    # --- Immich
+    async def api(self, method, path, body=None, *, key="", token="", config=None, timeout=30):
+        self.calls.append(("immich", method, path, body))
+        admin_only = path.startswith(("/admin", "/system-config"))
+        if admin_only and key not in self.keys:
+            raise immich.ImmichError(401, "Invalid API key")
+        if path == "/server/ping":
+            return {"res": "pong"}
+        if path == "/server/config":
+            return {"isInitialized": self.initialized}
+        if path == "/auth/admin-sign-up":
+            assert not self.initialized
+            self.initialized, self.admin = True, body
+            return {"id": "admin-id"}
+        if path == "/auth/login":
+            if body["password"] != self.admin["password"]:
+                raise immich.ImmichError(401, "Incorrect email or password")
+            return {"accessToken": "token1"}
+        if path == "/api-keys":
+            assert token == "token1" and body["permissions"] == ["all"]
+            self.keys.append(f"key{len(self.keys) + 1}")
+            return {"secret": self.keys[-1]}
+        if path == "/system-config":
+            if method == "PUT":
+                self.config = body
+            return dict(self.config)
+        if path == "/users/me":
+            return {"isAdmin": key in self.keys}
+        if path == "/admin/users":
+            if method == "POST":
+                person = {**body, "id": f"im-{len(self.people) + 1}"}
+                person["email"] = person["email"].lower()
+                self.people.append(person)
+                return person
+            return self.people
+        if path.startswith("/admin/users/"):
+            _, _, _, user_id, *rest = path.split("/")
+            if rest == ["sessions"]:
+                return self.sessions.get(user_id, [])
+            if rest == ["statistics"]:
+                return self.stats.get(user_id, {"images": 0, "videos": 0, "total": 0})
+            person = next(p for p in self.people if p["id"] == user_id)
+            person.update(body)
+            return person
+        raise immich.ImmichError(404, f"unexpected {method} {path}")
+
+
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    fake = FakeHome()
+    monkeypatch.setattr(immich, "_sv", fake.sv)
+    monkeypatch.setattr(immich, "_api", fake.api)
+    monkeypatch.setattr(immich, "CONFIG_FILE", tmp_path / "immich.json")
+    monkeypatch.setattr(immich, "TOKEN", "supervisor-token")
+    monkeypatch.setattr(immich, "REAL_MOUNTS", False)
+    monkeypatch.setattr(immich, "nas_disk", lambda: {"uuid": UUID, "fstype": "ext4"})
+    monkeypatch.setattr(immich, "memory", lambda: 8 * 1024 ** 3)
+
+    async def no_tail(slug, lines=6):
+        return ""
+    monkeypatch.setattr(immich, "_log_tail", no_tail)
+    immich._job.update(running=False, step=None, error=None, started=0.0)
+    storage.READ_ONLY.clear()
+    yield fake
+    storage.READ_ONLY.clear()
+    shutil.rmtree(NAS / ".immich", ignore_errors=True)
+    for user in ("alice1", "bob1", "admin1"):
+        shutil.rmtree(NAS / "users" / user / "Immich", ignore_errors=True)
+
+
+def set_up(home, search=True):
+    asyncio.run(immich.run_setup(search))
+    assert immich._job["error"] is None, immich._job["error"]
+
+
+def test_setup_installs_postgres_and_immich_on_the_nas_disk(home):
+    set_up(home)
+    assert [r["slug"] for r in home.repos] == ["core", REPO]
+    db, app = home.addons[f"{REPO}_postgres_latest"], home.addons[f"{REPO}_immich"]
+    assert db["state"] == app["state"] == "started"
+    options = app["options"]
+    # Only the .immich folder of the NAS disk is given to Immich.
+    assert options["localdisks"] == f"{UUID}/.immich"
+    assert options["data_location"] == f"/mnt/{UUID}/.immich"
+    # Passwords of their own, never the add-ons' public defaults.
+    assert options["DB_PASSWORD"] == db["options"]["POSTGRES_PASSWORD"] != "homeassistant"
+    assert options["JWT_SECRET"] != "public-default" and len(options["JWT_SECRET"]) > 30
+    assert options["DISABLE_MACHINE_LEARNING"] is False
+    assert options["TZ"] == "Europe/Rome"
+    assert options["env_vars"] == []  # what was there is kept
+    # The administrator account is NAS Assistant's own; photos are filed by year and month.
+    assert home.admin["email"] == immich.ADMIN_EMAIL
+    assert home.config["storageTemplate"] == {"enabled": True, "hashVerificationEnabled": True,
+                                              "template": immich.TEMPLATE}
+    assert home.config["ffmpeg"] == {"crf": 23}  # the rest of the settings untouched
+    assert immich.ready() and immich._load()["port"] == 8181
+
+
+def test_without_search_the_light_immich_is_installed(home):
+    set_up(home, search=False)
+    app = home.addons[f"{REPO}_immich_noml"]
+    assert f"{REPO}_immich" not in home.addons
+    assert app["options"]["DISABLE_MACHINE_LEARNING"] is True
+
+
+def test_a_postgres_already_there_keeps_its_password(home):
+    home.repos.append({"slug": REPO, "source": immich.REPOSITORY + ".git"})
+    home.addons[f"{REPO}_postgres_15"] = {"options": {"POSTGRES_PASSWORD": "their-own"}, "state": "started",
+                                          "network": {}}
+    set_up(home)
+    assert home.addons[f"{REPO}_postgres_15"]["options"] == {"POSTGRES_PASSWORD": "their-own"}
+    assert home.addons[f"{REPO}_immich"]["options"]["DB_PASSWORD"] == "their-own"
+    assert f"{REPO}_postgres_latest" not in home.addons
+    assert not any(c[:2] == ("POST", "/store/repositories") for c in home.calls)
+
+
+def test_an_immich_someone_already_uses_is_never_reconfigured(home):
+    home.repos.append({"slug": REPO, "source": immich.REPOSITORY})
+    home.addons[f"{REPO}_immich"] = {"options": {"data_location": "/share/immich"}, "state": "started",
+                                     "network": {"8080/tcp": 8181}}
+    asyncio.run(immich.run_setup(True))
+    assert "elsewhere" in immich._job["error"]
+    assert home.addons[f"{REPO}_immich"]["options"] == {"data_location": "/share/immich"}
+    assert not immich.ready()
+
+
+def test_trying_again_after_a_failure_reuses_what_was_installed(home):
+    home.started_on_nas = False  # e.g. the disk was not given to Immich: it writes nowhere
+    immich.START_TIMEOUT, saved = 0, immich.START_TIMEOUT
+    try:
+        asyncio.run(immich.run_setup(True))
+    finally:
+        immich.START_TIMEOUT = saved
+    assert immich._job["error"] and not immich.ready()
+    home.started_on_nas = True
+    home.addons[f"{REPO}_immich"]["state"] = "stopped"
+    set_up(home)  # the Immich NAS Assistant installed itself may be set up again
+    assert immich.ready()
+
+
+@pytest.mark.parametrize("fstype", ["ntfs", "vfat", ""])
+def test_immich_needs_an_ext4_or_exfat_disk(home, monkeypatch, fstype):
+    monkeypatch.setattr(immich, "nas_disk", lambda: {"uuid": UUID, "fstype": fstype})
+    asyncio.run(immich.run_setup(True))
+    assert immich._job["error"]
+    assert not home.addons
+
+
+def test_only_administrators_set_it_up(client, home, alice):
+    assert client.post("/api/immich/setup", headers=alice, json={"search": "1"}).status_code == 403
+    assert client.get("/api/immich", headers=alice).json()["can_install"] is False
+
+
+def test_status_before_setup_tells_the_administrator_what_to_expect(client, home, admin):
+    info = client.get("/api/immich", headers=admin).json()
+    assert info["setup"] == "none" and info["can_install"] is True
+    assert info["disk_ok"] is True and info["search_default"] is True
+    assert info["app_qr_svg"].startswith("<svg") and info["app_qr"].endswith("/immich/app") or \
+        info["app_qr"] == immich.APPS["ios"]
+
+
+def activate(client, who="alice1"):
+    response = client.post("/api/immich/activate", headers=as_user(who))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_each_user_gets_an_account_whose_photos_land_in_their_space(client, home, alice):
+    set_up(home)
+    creds = activate(client)
+    person = home.people[0]
+    assert person["storageLabel"] == "alice1"  # Immich files them in library/alice1/…
+    assert creds["email"] == person["email"] == "alice1@nas-assistant.local"
+    assert creds["password"] == person["password"] and len(creds["password"]) == 19
+    assert person["shouldChangePassword"] is False and person["notify"] is False
+    assert creds["server"].endswith(":8181")
+    assert (NAS / "users" / "alice1" / "Immich").is_dir()
+    assert (NAS / ".immich" / "library" / "alice1").is_dir()
+    info = client.get("/api/immich", headers=alice).json()
+    assert info["active"] and info["email"] == creds["email"]
+    assert "password" not in info and "api_key" not in str(info)
+
+
+def test_twice_is_once(client, home, alice):
+    set_up(home)
+    activate(client)
+    assert client.post("/api/immich/activate", headers=alice).status_code == 409
+    assert len(home.people) == 1
+
+
+def test_an_own_folder_named_immich_is_never_hidden(client, home, alice):
+    set_up(home)
+    mine = NAS / "users" / "alice1" / "Immich"
+    mine.mkdir(parents=True, exist_ok=True)
+    (mine / "notes.txt").write_text("mine")
+    assert client.post("/api/immich/activate", headers=alice).status_code == 409
+    assert (mine / "notes.txt").read_text() == "mine"
+
+
+def test_emails_never_clash(client, home):
+    set_up(home)
+    home.people.append({"id": "im-0", "email": "bob1@nas-assistant.local", "storageLabel": "someone-else"})
+    assert activate(client, "bob1")["email"] == "bob12@nas-assistant.local"
+
+
+def test_an_account_made_before_is_kept(client, home):
+    set_up(home)
+    home.people.append({"id": "im-old", "email": "alice@nas-assistant.local", "storageLabel": "alice1"})
+    creds = activate(client)
+    assert len(home.people) == 1 and creds["email"] == "alice@nas-assistant.local"
+    assert home.people[0]["password"] == creds["password"]
+
+
+def test_a_new_password_when_it_is_forgotten(client, home, alice):
+    set_up(home)
+    first = activate(client)
+    second = client.post("/api/immich/password", headers=alice).json()
+    assert second["password"] != first["password"] == first["password"]
+    assert home.people[0]["password"] == second["password"]
+
+
+def test_the_guide_ticks_off_phone_and_first_photos(client, home, alice):
+    set_up(home)
+    activate(client)
+    assert client.get("/api/immich", headers=alice).json()["progress"] == {"phone": None, "photos": 0, "videos": 0}
+    home.sessions["im-1"] = [{"appVersion": None, "deviceType": "Chrome", "updatedAt": "1"},
+                             {"appVersion": "2.4.0", "deviceType": "iOS", "deviceOS": "iOS", "updatedAt": "2"}]
+    home.stats["im-1"] = {"images": 12, "videos": 3, "total": 15}
+    assert client.get("/api/immich", headers=alice).json()["progress"] == {"phone": "iOS", "photos": 12, "videos": 3}
+
+
+def test_the_immich_folder_is_read_only(client, home, alice):
+    set_up(home)
+    activate(client)
+    photo = NAS / "users" / "alice1" / "Immich" / "2026" / "12"
+    photo.mkdir(parents=True)
+    (photo / "IMG_0001.HEIC").write_bytes(b"photo")
+    (NAS / "users" / "alice1" / "Notes").mkdir(exist_ok=True)
+    tries = [
+        client.post("/api/upload", headers=alice, data={"space": "personal", "path": "Immich/2026"},
+                    files={"file": ("x.jpg", b"x")}),
+        client.post("/api/folders", headers=alice, data={"space": "personal", "path": "Immich", "name": "New"}),
+        client.post("/api/rename", headers=alice, data={"space": "personal", "path": "Immich", "name": "Mine"}),
+        client.post("/api/rename", headers=alice, data={"space": "personal", "path": "immich/2026/12/IMG_0001.HEIC",
+                                                         "name": "a.heic"}),
+        client.post("/api/move", headers=alice, data={"space": "personal", "path": "Immich/2026/12/IMG_0001.HEIC",
+                                                       "to_space": "personal", "to_path": "Notes"}),
+        client.post("/api/move", headers=alice, data={"space": "personal", "path": "Notes",
+                                                       "to_space": "personal", "to_path": "Immich"}),
+        client.delete("/api/files", headers=alice, params={"space": "personal", "path": "Immich/2026/12/IMG_0001.HEIC"}),
+        client.delete("/api/files", headers=alice, params={"space": "personal", "path": "Immich"}),
+    ]
+    assert [r.status_code for r in tries] == [403] * len(tries), [r.text for r in tries]
+    assert "Immich app" in tries[0].json()["detail"]
+    assert (photo / "IMG_0001.HEIC").read_bytes() == b"photo"
+    # …while it can be read and downloaded like everything else.
+    names = [e["name"] for e in client.get("/api/files", headers=alice, params={"space": "personal"}).json()["entries"]]
+    assert "Immich" in names
+    r = client.get("/api/download", headers=alice, params={"space": "personal", "path": "Immich/2026/12/IMG_0001.HEIC"})
+    assert r.status_code == 200 and r.content == b"photo"
+
+
+def test_other_users_and_the_family_space_are_not_affected(client, home, bob):
+    set_up(home)
+    activate(client)  # alice
+    r = client.post("/api/folders", headers=bob, data={"space": "personal", "path": "", "name": "Immich"})
+    assert r.status_code == 200, r.text
+    r = client.post("/api/folders", headers=bob, data={"space": "family", "path": "", "name": "Immich"})
+    assert r.status_code == 200, r.text
+    shutil.rmtree(NAS / "family" / "Immich", ignore_errors=True)
+
+
+def test_the_nightly_backup_copies_the_photos_once(home):
+    for made_again in ("library/alice1/2026/a.jpg", "thumbs/x/y.webp", "encoded-video/x/y.mp4", "upload/x/y.jpg"):
+        assert backup._excluded(".immich/" + made_again)
+    assert not backup._excluded(".immich/backups/immich-db-backup.sql.gz")
+    assert not backup._excluded("users/alice1/Immich/2026/12/IMG_0001.HEIC")
+
+
+def test_the_qr_code_leads_to_the_right_store(client):
+    iphone = client.get("/immich/app", headers={"user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)"},
+                        follow_redirects=False)
+    android = client.get("/immich/app", headers={"user-agent": "Mozilla/5.0 (Linux; Android 15)"},
+                         follow_redirects=False)
+    desk = client.get("/immich/app", headers={"user-agent": "Mozilla/5.0 (Macintosh)"})
+    assert iphone.headers["location"] == immich.APPS["ios"]
+    assert android.headers["location"] == immich.APPS["android"]
+    assert desk.status_code == 200 and immich.APPS["ios"] in desk.text and immich.APPS["android"] in desk.text
+
+
+def test_connect_an_immich_set_up_by_hand(client, home, admin):
+    home.repos.append({"slug": REPO, "source": immich.REPOSITORY})
+    home.addons[f"{REPO}_immich"] = {"options": {"data_location": "/share/immich"}, "state": "started",
+                                     "network": {"8080/tcp": 8181}}
+    home.keys.append("their-key")
+    r = client.post("/api/immich/key", headers=admin, json={"key": "their-key"})
+    assert r.status_code == 409  # its photos are not on the NAS disk
+    home.addons[f"{REPO}_immich"]["options"]["data_location"] = f"/mnt/{UUID}/.immich"
+    assert client.post("/api/immich/key", headers=admin, json={"key": "wrong"}).status_code == 400
+    assert client.post("/api/immich/key", headers=admin, json={"key": "their-key"}).status_code == 200
+    assert immich.ready()
+
+
+def test_a_setup_cut_short_after_the_admin_account_logs_in_again(home):
+    real = home.api
+    calls = {"n": 0}
+
+    async def flaky(method, path, body=None, **kw):
+        if path == "/system-config" and method == "PUT" and not calls["n"]:
+            calls["n"] += 1
+            raise immich.ImmichError(0, "Immich is not reachable (ClientConnectorError)")
+        return await real(method, path, body, **kw)
+    immich._api = flaky  # restored by the fixture's monkeypatch of _api
+    asyncio.run(immich.run_setup(True))
+    assert immich._job["error"] and not immich.ready()  # no key saved while the setup is unfinished
+    set_up(home)  # the administrator Immich already has is NAS Assistant's own: it logs in again
+    assert immich.ready() and home.config["storageTemplate"]["enabled"] is True

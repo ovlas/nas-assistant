@@ -27,8 +27,9 @@ plus a folder shared with the whole family, on a dedicated disk of your choice.
 - 🧷 Uses your disk as is (ext4, exFAT, NTFS): nothing is formatted unless you ask
 - ⏯️ Resumable uploads that survive dropped connections and large videos
 - 🌍 Speaks your language: follows your Home Assistant profile (English, Italiano, Español, Français, Deutsch)
+- 📱 Phone backup with the free **Immich** app (iPhone and Android): NAS Assistant installs Immich with one button, makes an account for each person, and their photos land in their own space. A step-by-step guide with a QR code to get the app, ticked off by itself when the first photos arrive
 - 📲 Background uploads from the iPhone with an iOS Shortcut (Share menu or nightly automation)
-- 📱 [iPhone and Android app](https://github.com/ovlas/nas-assistant-app) with automatic camera-roll backup, paired with a one-time QR code (early version, not in the stores yet)
+- 🧪 [NAS Assistant app](https://github.com/ovlas/nas-assistant-app) for iPhone and Android (beta, not in the stores)
 - 🏠 Everything stays local
 
 ## Screenshots
@@ -70,7 +71,7 @@ Full guide: [nas_assistant/DOCS.md](nas_assistant/DOCS.md) · Changes: [CHANGELO
 ## Before you trust it with your photos
 
 - **Keep a second copy.** NAS Assistant is a young project, used so far on a handful of installations. Set up the nightly backup to a second disk, and keep another copy of what you can't lose.
-- **It needs broad rights, and Home Assistant says so.** To find, mount and check disks it asks for `SYS_ADMIN` and `SYS_RAWIO`, runs without AppArmor and can get full hardware access (used only with protection mode off), so Home Assistant shows it with a low security rating. Protection mode can stay on.
+- **It needs broad rights, and Home Assistant says so.** To find, mount and check disks it asks for `SYS_ADMIN` and `SYS_RAWIO`, runs without AppArmor and can get full hardware access (used only with protection mode off), so Home Assistant shows it with a low security rating. Protection mode can stay on. Since 1.1 it also has the Supervisor's *manager* role, used only to install and set up the Postgres and Immich add-ons when an administrator presses **Install Immich**.
 - **Files are not encrypted on the disk.** Private spaces are enforced by the add-on: whoever has the disk, or admin access to the machine, can read them.
 - **Found a problem?** Please [open an issue](https://github.com/ovlas/nas-assistant/issues). For a security problem, don't include details that could help an attacker: ask for a private contact first.
 

@@ -134,6 +134,20 @@ body.on-home .topbar, body.on-home .crumbs, body.on-home .chips { display: none;
 .device-dialog .btn { margin-top: 4px; }
 .btn.link.subtle { color: var(--muted); font-size: 13px; padding-left: 0; }
 .steps { margin: 14px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+/* Immich: the setup steps on the card, and the phone guide with its ticks */
+.immich-steps li { color: var(--muted); }
+.immich-steps li.now { color: inherit; font-weight: 600; }
+.immich-steps li.now::after { content: " …"; }
+.immich-steps li.done { color: inherit; }
+.immich-steps li.done::marker, .guide-steps li.done::marker { content: "✓  "; color: #30d158; font-weight: 700; }
+.guide-steps { gap: 14px; }
+.guide-steps > li > div:first-child { font-weight: 600; }
+.guide-steps .qr { width: 170px; height: 170px; margin: 10px 0 6px; }
+.guide-steps .copy-label { margin: 8px 0 0; }
+.store-links { display: flex; gap: 8px; flex-wrap: wrap; }
+.store-links .btn { text-decoration: none; color: inherit; }
+.pair-status.ok { color: #248a3d; }
+@media (prefers-color-scheme: dark) { .pair-status.ok { color: #30d158; } }
 .card-body { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .card-body p { margin: 0; }
 .card-body .bar { width: 100%; margin: 0; }

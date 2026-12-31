@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.0
+
+Phone backup with Immich.
+
+- **Phone backup** card: one button installs and sets up Immich (the alexbelgium Postgres and Immich add-ons), with
+  passwords of its own, keeping everything on the NAS disk in its `.immich` folder
+- **Turn on for me**: an Immich account for each Home Assistant user. Their photos land in the **Immich** folder of
+  their space (read only), so they are in Photos, collections and the nightly backup
+- A step-by-step guide for the phone: a QR code opens the Immich app in the App Store or Google Play, then the
+  server address, email and password to copy; it ticks itself off when the phone logs in and the first photos arrive
+- Search and faces on or off at install time, by the memory of the machine
+- The add-on now has the Supervisor's *manager* role, used only to install and set up Immich
+- The iPhone and devices card points to Immich for automatic backup; the NAS Assistant app is marked as beta
+
 ## 1.0.0
 
 First stable release.

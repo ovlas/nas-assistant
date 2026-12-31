@@ -42,6 +42,9 @@ STAMP = "%Y-%m-%d_%H%M"
 # Rebuilt by the add-on, deleted on purpose, or written by the operating system.
 EXCLUDED_PATHS = (
     ".nas_assistant/thumbs", ".trash", "lost+found", "System Volume Information", "$RECYCLE.BIN",
+    # Immich: its photos are copied from each user's Immich folder (users/<id>/Immich); what it
+    # makes from them is made again. Its own database dumps (.immich/backups) are kept.
+    ".immich/library", ".immich/thumbs", ".immich/encoded-video", ".immich/upload",
 )
 CHUNK = 4 * 1024 * 1024
 

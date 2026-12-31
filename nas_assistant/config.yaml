@@ -1,5 +1,5 @@
 name: NAS Assistant
-version: "1.0.0"
+version: "1.1.0"
 slug: nas_assistant
 description: Your family cloud, at home. A private space for every Home Assistant user, on a disk you choose
 url: https://github.com/ovlas/nas-assistant
@@ -20,8 +20,12 @@ panel_admin: false
 # add-ons (e.g. Cloudflared) still reach it by its hostname.
 host_network: true
 homeassistant_api: true
-# Only to read /network/info: the home IP address goes in the pairing QR (Android does not resolve .local names).
+# /network/info: the home IP address goes in the pairing QR (Android does not resolve .local names).
 hassio_api: true
+# Photos from the phone with Immich: NAS Assistant installs and sets up the Postgres and Immich
+# add-ons by itself (only when an administrator presses "Install Immich"). That takes the
+# manager role; it never touches other add-ons.
+hassio_role: manager
 udev: true
 # The NAS disk is normally picked in the "device" option: the Supervisor then
 # grants access to that disk only, and protection mode can stay on.

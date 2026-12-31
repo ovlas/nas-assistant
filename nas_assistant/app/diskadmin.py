@@ -317,6 +317,8 @@ def _eject_nas() -> None:
     if backup._lock.locked():
         raise HTTPException(409, "A backup is running: wait for it to finish")
     disks.set_state("ejected")  # from now on, file requests answer "NAS disk not available"
+    from . import immich
+    immich.hide_folders()  # the Immich folders are mounted inside the NAS disk
     if not _unmount(disks.NAS_ROOT):
         disks.set_state("mounted")
         raise HTTPException(409, "The disk is in use: try again in a moment")
