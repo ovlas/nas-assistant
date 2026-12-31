@@ -3455,11 +3455,6 @@ function showSetup(visible, disk) {
       const again = el("button", "btn primary", t("reactivate"));
       again.onclick = () => diskAction(t("confirmReactivate"), () => post("api/disks/reactivate", {}));
       $("disk-list").append(again);
-      // Picked the wrong disk? Another one can become the NAS disk, as it is (each with its own warning).
-      loadNasCandidates({ quiet: true }).then((found) => {
-        if (lastDiskState !== "ejected") return;
-        $("disk-list").prepend(again, ...(found ? [el("p", "lead", t("orChooseAnother"))] : []));
-      });
     }
     return;
   }
@@ -3485,15 +3480,13 @@ function showSetup(visible, disk) {
 
 // No NAS disk (unplugged, or never set): plugging it back is enough, or pick another
 // disk to be the NAS disk, used as it is.
-async function loadNasCandidates(opts = {}) {
-  const quiet = opts.quiet === true;  // after an eject: only the other disks, no hints
+async function loadNasCandidates() {
   const list = $("disk-list");
   list.replaceChildren(el("p", "lead", t("searchingDisks")));
   let info;
   try {
     info = await api("api/disks/overview");
   } catch {
-    if (quiet) { list.replaceChildren(); return 0; }
     return loadDisks();  // the classic setup (protection mode off)
   }
   list.replaceChildren();
@@ -3516,8 +3509,6 @@ async function loadNasCandidates(opts = {}) {
       list.append(card);
     }
   }
-  const found = list.querySelectorAll(".disk-item").length;
-  if (quiet) return found;
   if (!list.children.length) list.append(el("p", "lead", t("diskNotListed")));
   // The classic setup needs every disk readable: only offered with protection mode off.
   try {

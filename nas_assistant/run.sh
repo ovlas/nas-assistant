@@ -45,7 +45,24 @@ if bashio::var.has_value "${DEVICE_OPTION}" || bashio::var.has_value "${DISK}"; 
         # DISK can be a UUID or a filesystem label.
         DEVICE="$(blkid -U "${DISK}" 2>/dev/null || blkid -L "${DISK}" 2>/dev/null || true)"
     fi
-    if [ -z "${DEVICE}" ] || [ ! -b "${DEVICE}" ]; then
+    # Home Assistant's own disk (a hassos-* partition, or the one holding /data) is never the NAS
+    # disk, even when picked by mistake in the Configuration tab, where all partitions are listed.
+    SYSTEM_PART=0
+    if [ -n "${DEVICE}" ] && [ -b "${DEVICE}" ]; then
+        PART_NAMES="$(blkid -p -s LABEL -s PART_ENTRY_NAME -o value "${DEVICE}" 2>/dev/null || true)"
+        if echo "${PART_NAMES}" | grep -qi '^hassos'; then
+            SYSTEM_PART=1
+        else
+            # The partition behind /data: its major:minor, as stat prints a device node's (hex).
+            DATA_DEV="$(stat -c '%d' /data 2>/dev/null || echo 0)"
+            DATA_NODE="$(printf '%x:%x' "$(( DATA_DEV >> 8 & 0xfff ))" "$(( (DATA_DEV & 0xff) | (DATA_DEV >> 12 & 0xfff00) ))")"
+            [ "$(stat -c '%t:%T' "${DEVICE}" 2>/dev/null)" != "${DATA_NODE}" ] || SYSTEM_PART=1
+        fi
+    fi
+    if [ "${SYSTEM_PART}" = 1 ]; then
+        bashio::log.error "${DEVICE} is part of Home Assistant's own disk: it is never used as the NAS disk. Choose another one."
+        export NAS_DISK_STATE=missing NAS_MOUNT_ERROR="Home Assistant system disk"
+    elif [ -z "${DEVICE}" ] || [ ! -b "${DEVICE}" ]; then
         bashio::log.error "NAS disk not found. Plug it in and restart the add-on."
         export NAS_DISK_STATE=missing
     else

@@ -81,3 +81,10 @@ def test_service_partitions_are_never_offered():
     data = {"parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "fstype": "exfat", "size": 511 << 30}
     assert not diskadmin.is_service(data, 2)
     assert not diskadmin.is_service({"fstype": "vfat", "size": 32 << 30}, 1)  # a FAT stick
+
+
+def test_home_assistant_disk_is_never_the_nas_disk():
+    """The Configuration tab lists every partition, Home Assistant's own too."""
+    run = (ADDON / "run.sh").read_text()
+    assert "grep -qi '^hassos'" in run and "DATA_NODE" in run
+    assert run.index("SYSTEM_PART=1") < run.index('nas-mount "${DEVICE}"')
