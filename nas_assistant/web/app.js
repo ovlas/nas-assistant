@@ -1950,17 +1950,24 @@ function diskCard(disk, info, taken) {
       back.onclick = () => diskAction(t("confirmSwitch"), () => setRole(part.id, part.was));
       actions.append(back);
     } else if (part.id) {
+      // No working NAS disk yet: making it the NAS disk comes first.
+      const noNas = info.nas !== "mounted";
+      if (noNas) {
+        const nas = el("button", "btn primary", t("useAsNas"));
+        nas.onclick = () => diskAction(t("confirmUseAsNas", { name: disk.model }), () => setRole(part.id, "nas"));
+        actions.append(nas);
+      }
       if (!taken.backup) {
-        const use = el("button", "btn primary", t("useForBackup"));
+        const use = el("button", noNas ? "btn" : "btn primary", t("useForBackup"));
         use.onclick = () => diskAction(t("confirmUseBackup", { name: disk.model }), () => setRole(part.id, "backup"));
         actions.append(use);
       }
       if (!taken.storage) {
-        const more = el("button", "btn" + (taken.backup ? " primary" : ""), t("useForStorage"));
+        const more = el("button", "btn" + (taken.backup && !noNas ? " primary" : ""), t("useForStorage"));
         more.onclick = () => diskAction(t("confirmUseStorage", { name: disk.model }), () => setRole(part.id, "storage"));
         actions.append(more);
       }
-      if (!taken.backup && !taken.storage) row.append(el("div", "card-sub", t("chooseRole")));
+      if (!taken.backup && !taken.storage && !noNas) row.append(el("div", "card-sub", t("chooseRole")));
     }
     if (actions.children.length) row.append(actions);
     body.append(row);
