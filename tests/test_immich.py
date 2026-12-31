@@ -182,6 +182,29 @@ def test_a_job_the_supervisor_already_forgot_counts_as_done(home):
     assert home.addons[f"{REPO}_immich"]["state"] == "started"
 
 
+def test_an_install_interrupted_midway_is_still_ours_on_the_next_try(home):
+    """Seen on a real system: the install broke before it finished, then the next try refused
+    "Immich is already installed and keeps its photos elsewhere" for NAS Assistant's own one."""
+    real_install = immich._install
+
+    async def broken(slug):
+        await real_install(slug)  # the add-on store installs it...
+        raise immich.SetupError("Job does not exist")  # ...but the answer gets lost
+
+    immich._install = broken
+    try:
+        asyncio.run(immich.run_setup(True))
+    finally:
+        immich._install = real_install
+    assert immich._job["error"] == "Job does not exist"
+    set_up(home)
+    db, app = home.addons[f"{REPO}_postgres_latest"], home.addons[f"{REPO}_immich"]
+    assert app["options"]["data_location"].startswith("/mnt/") and app["state"] == "started"
+    # The database got a password of its own before its first start, never the public default.
+    assert db["options"]["POSTGRES_PASSWORD"] != "homeassistant"
+    assert app["options"]["DB_PASSWORD"] == db["options"]["POSTGRES_PASSWORD"]
+
+
 def test_without_search_the_light_immich_is_installed(home):
     set_up(home, search=False)
     app = home.addons[f"{REPO}_immich_noml"]

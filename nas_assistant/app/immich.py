@@ -366,17 +366,21 @@ def _password() -> str:
 async def _database(repo: str, config: dict) -> tuple:
     """Postgres for Immich: the one already installed (its password is kept), or a new one."""
     slug = await _installed(repo, DATABASE_APPS)
-    if slug:
-        password = (await _info(slug)).get("options", {}).get("POSTGRES_PASSWORD")
-        if not password:
-            raise SetupError("The Postgres add-on has no password set")
-    else:
+    if not slug:
         slug = f"{repo}_{DATABASE_APPS[0]}"
-        await _install(slug)
+        # Remembered before installing: a try again after an interrupted install still knows it.
         _ours(config, slug)
-        password = _secret()
+        await _install(slug)
+    info = await _info(slug)
+    password = (info.get("options") or {}).get("POSTGRES_PASSWORD")
+    if slug in config.get("installed", []) and not config.get("db_password_set") and info.get("state") != "started":
         # Used only when the database is first created: set before the first start.
+        password = _secret()
         await _set_options(slug, {"POSTGRES_PASSWORD": password})
+        config["db_password_set"] = True
+        _save(config)
+    elif not password:
+        raise SetupError("The Postgres add-on has no password set")
     await _start(slug)
     return slug, password
 
@@ -394,8 +398,8 @@ async def _immich_app(repo: str, uuid: str, db_password: str, search: bool, conf
     else:
         # Without search and faces, the lighter variant: no machine learning at all.
         slug = f"{repo}_{IMMICH_APPS[0] if search else 'immich_noml'}"
+        _ours(config, slug)  # before installing, as for Postgres
         await _install(slug)
-        _ours(config, slug)
     timezone = ""
     try:
         timezone = (await _sv("GET", "/info") or {}).get("timezone") or ""
