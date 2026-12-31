@@ -23,7 +23,7 @@ FORMAT_CONFIRM = "FORMAT"
 USABLE_FS = ("ext4", "exfat", "ntfs")
 SKIP_NAMES = ("loop", "zram", "ram", "sr")
 MOUNT_CMD = os.environ.get("NAS_MOUNT_CMD", "/usr/local/bin/nas-mount")
-LSBLK_COLUMNS = "NAME,PATH,MAJ:MIN,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,MODEL,VENDOR,TRAN,RM"
+LSBLK_COLUMNS = "NAME,PATH,MAJ:MIN,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,PARTTYPE,UUID,MODEL,VENDOR,TRAN,RM"
 # Folders that live on the Home Assistant system disk.
 SYSTEM_PATHS = ("/data",)
 

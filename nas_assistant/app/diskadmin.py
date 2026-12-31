@@ -129,6 +129,29 @@ def _top_folders(mount: Path) -> List[str]:
     return names
 
 
+# Partitions a Mac or Windows adds next to the data one (EFI, Microsoft reserved, BIOS or Apple
+# boot, Windows recovery): never a NAS, backup or storage disk.
+SERVICE_TYPES = {
+    "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",  # EFI system
+    "e3c9e316-0b5c-4db8-817d-f92df00215ae",  # Microsoft reserved
+    "21686148-6449-6e6f-744e-656564454649",  # BIOS boot
+    "426f6f74-0000-11aa-aa11-00306543ecac",  # Apple boot
+    "de94bba4-06d1-4d40-a16a-bfd50179d6ac",  # Windows recovery
+    "0xef",                                  # EFI (MBR)
+}
+SERVICE_LABELS = {"efi", "efi system partition", "microsoft reserved partition", "basic data partition (recovery)"}
+
+
+def is_service(node: dict, siblings: int) -> bool:
+    """A small service partition, not where the files are."""
+    if (node.get("parttype") or "").lower() in SERVICE_TYPES:
+        return True
+    if (node.get("partlabel") or "").strip().lower() in SERVICE_LABELS:
+        return True
+    # No udev details: a small FAT partition next to others is the EFI one.
+    return siblings > 1 and (node.get("fstype") or "") == "vfat" and int(node.get("size") or 0) < 1 << 30
+
+
 def overview(include_system: bool = False) -> List[dict]:
     """Physical disks with their partitions and roles: nas, backup, storage or free.
     The Home Assistant system disk is left out, unless the safety checks ask for it."""
@@ -177,6 +200,7 @@ def overview(include_system: bool = False) -> List[dict]:
                 "was": _ejected().get(by_id.get(node["path"], ""), {}).get("role", "") if role == "free" else "",
                 # A partition of the NAS disk's physical disk is never offered for backups or initialized.
                 "same_disk_as_nas": bool(nas_disk) and dev["path"] == nas_disk and role != "nas",
+                "service": role == "free" and is_service(node, len(nodes)),
             })
         model = " ".join(filter(None, [(dev.get("vendor") or "").strip(), (dev.get("model") or "").strip()]))
         result.append({
@@ -262,8 +286,12 @@ async def set_role(device_id: str, role: Optional[str]) -> None:
     by_id = _by_id()
     current = {r: by_id.get(device, "") for r, (_, device, _, _) in ROLES.items()}
     disks_now = overview()
+    # Another partition of the NAS disk's own disk can become the NAS disk (e.g. the data one,
+    # after the small service one was picked), never the backup or the extra storage.
+    nas_ok = role == "nas"
     free = {p["id"] for d in disks_now if not d["system"] for p in d["partitions"]
-            if p["role"] == "free" and p["id"] and not p["same_disk_as_nas"]}
+            if p["role"] == "free" and p["id"] and not p.get("service")
+            and (nas_ok or not p["same_disk_as_nas"])}
     free |= {d["id"] for d in disks_now if not d["system"] and d["id"]
              and all(p["role"] == "free" and not p["same_disk_as_nas"] for p in d["partitions"])}
     if device_id not in free and device_id not in current.values():

@@ -1,6 +1,11 @@
 #!/usr/bin/with-contenv bashio
 set -e
 
+# util-linux mounts with the new mount API (fsopen, fsmount, move_mount) by default. AppArmor
+# checks that as a "move" with no source and refuses it; the classic mount(2) call carries the
+# device and the filesystem type that apparmor.txt allows. Inherited by NAS Assistant too.
+export LIBMOUNT_FORCE_MOUNT2=always
+
 # Disks picked in the Configuration tab or in NAS Assistant. The Supervisor grants the
 # add-on access to them, so it works with protection mode on. NAS Assistant takes them out
 # of the options when it stops (a disk unplugged meanwhile would stop Home Assistant from
@@ -45,7 +50,15 @@ if bashio::var.has_value "${DEVICE_OPTION}" || bashio::var.has_value "${DISK}"; 
         export NAS_DISK_STATE=missing
     else
         bashio::log.info "Mounting ${DEVICE} on ${NAS_ROOT}"
-        if nas-mount "${DEVICE}" "${NAS_ROOT}"; then
+        NAS_MOUNTED=0
+        if MOUNT_OUT="$(nas-mount "${DEVICE}" "${NAS_ROOT}" 2>&1)"; then
+            NAS_MOUNTED=1
+        else
+            # Shown on the setup screen: why the chosen NAS disk didn't open.
+            export NAS_MOUNT_ERROR="$(echo "${MOUNT_OUT}" | head -n 1 | cut -c1-200)"
+        fi
+        [ -z "${MOUNT_OUT}" ] || echo "${MOUNT_OUT}"
+        if [ "${NAS_MOUNTED}" = 1 ]; then
             export NAS_DISK_STATE=mounted
         elif ! readable "${DEVICE}"; then
             bashio::log.error "Can't open ${DEVICE} yet: NAS Assistant gets access to it and restarts."

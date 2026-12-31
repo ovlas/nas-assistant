@@ -450,6 +450,7 @@ async def _fields(request: Request, *names: str, optional: tuple = ()) -> list:
 @app.get("/api/disks/overview")
 def disks_overview(user: User = Depends(admin_user)):
     return {"disks": diskadmin.overview(), "nas": disks.state(),
+            "nas_error": os.environ.get("NAS_MOUNT_ERROR", "") if disks.state() != "mounted" else "",
             "roles": {role: {"state": state, "fstype": fstype} for role, (_, _, state, fstype) in diskadmin.ROLES.items()},
             "storage_name": storage.EXTRA_NAME, "away": plugplay.away()}
 

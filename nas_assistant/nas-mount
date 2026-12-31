@@ -1,6 +1,8 @@
 #!/bin/sh
 # Mount the NAS disk read-write: nas-mount <device> <mountpoint>
 set -e
+# The classic mount(2) call: the one the AppArmor profile allows (see run.sh).
+export LIBMOUNT_FORCE_MOUNT2=always
 DEVICE="$1"
 TARGET="$2"
 FSTYPE="$(blkid -p -s TYPE -o value "${DEVICE}" 2>/dev/null || true)"

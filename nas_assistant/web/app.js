@@ -1946,6 +1946,13 @@ function diskCard(disk, info, taken) {
       stop.onclick = () => diskAction(t(part.role === "backup" ? "confirmStopBackup" : "confirmStopStorage"),
         () => setRole(part.id, "none"));
       actions.append(stop);
+    } else if (part.service) {
+      row.append(el("div", "card-sub", t("servicePartition")));
+    } else if (part.same_disk_as_nas && info.nas !== "mounted" && part.id) {
+      // The NAS disk was set to the wrong partition of this disk: this one can take its place.
+      const nas = el("button", "btn primary", t("useAsNas"));
+      nas.onclick = () => diskAction(t("confirmUseAsNas", { name: disk.model }), () => setRole(part.id, "nas"));
+      actions.append(nas);
     } else if (part.same_disk_as_nas) {
       row.append(el("div", "card-sub", t("sameDiskAsNas")));
     } else if (part.id && part.was && !taken[part.was]) {
@@ -3483,9 +3490,12 @@ async function loadNasCandidates() {
     return loadDisks();  // the classic setup (protection mode off)
   }
   list.replaceChildren();
+  // The chosen NAS disk didn't open: say why, and offer the others below.
+  if (info.nas_error) list.append(el("p", "notice", t("nasMountFailed", { error: info.nas_error })));
   for (const disk of info.disks) {
     for (const part of disk.partitions) {
-      if (part.role !== "free" || !part.id || part.same_disk_as_nas) continue;
+      // The data partition only: never the small service one a Mac or Windows adds.
+      if (part.role !== "free" || !part.id || part.service) continue;
       const card = el("div", "disk-item");
       const badge = el("div", "disk-icon");
       badge.append(iconEl("disk"));

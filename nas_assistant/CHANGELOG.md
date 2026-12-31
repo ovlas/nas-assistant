@@ -1,9 +1,12 @@
 # Changelog
 
-## 1.2.3
+## 1.2.4
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- Disks mount with the classic mount call: under AppArmor the newer one failed with "already mounted or mount point busy"
+- The small service partition a Mac or Windows adds (EFI, Microsoft reserved…) is never offered as a disk
+- NAS disk set to the wrong partition: the setup screen says why it didn't open, and the right partition of the same disk can take its place
 - Disks page: while there is no NAS disk, a new disk offers "Use as the NAS disk" first
 - No NAS disk yet: the menu leads back to the setup screen instead of "Couldn't load the home page"
 - Setup screen: "Refresh list" keeps the list with "Use as the NAS disk", not the old manual instructions

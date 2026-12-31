@@ -37,6 +37,8 @@ profile nas_assistant flags=(attach_disconnected,mediate_deleted) {
 
   # --- Mounts: only its own disks, on its own folders --------------------------------------
   mount fstype=(ext4,exfat,ntfs3,fuseblk) /dev/** -> /{nas,backup,storage}/,
+  # A newer mount (fsmount + move_mount) reaches AppArmor as a move: only onto these folders.
+  mount options=(move) -> /{nas,backup,storage}/,
   # Each user's Immich library, shown in their space: a bind mount made read only.
   mount options=(rw,bind) /nas/** -> /nas/**,
   remount /nas/**,

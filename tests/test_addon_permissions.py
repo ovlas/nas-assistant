@@ -61,3 +61,23 @@ def test_the_profile_mounts_only_its_own_disks():
 def test_home_assistant_rates_it_5():
     # Ingress +2, own profile +1, SYS_ADMIN/SYS_RAWIO -1, manager role -1, host network -1.
     assert rating(CONFIG, has_profile=True) == 5
+
+
+def test_mounts_use_the_classic_call_the_profile_allows():
+    """util-linux's new mount API reaches AppArmor as a move with no source: refused."""
+    assert "export LIBMOUNT_FORCE_MOUNT2=always" in (ADDON / "run.sh").read_text()
+    assert "export LIBMOUNT_FORCE_MOUNT2=always" in (ADDON / "nas-mount").read_text()
+    profile = (ADDON / "apparmor.txt").read_text()
+    assert "mount options=(move) -> /{nas,backup,storage}/," in profile
+
+
+def test_service_partitions_are_never_offered():
+    from nas_assistant.app import diskadmin
+    efi = {"parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "fstype": "vfat", "size": 209715200}
+    assert diskadmin.is_service(efi, 2)
+    assert diskadmin.is_service({"partlabel": "Microsoft reserved partition", "size": 16 << 20}, 2)
+    # No udev details: a small FAT partition next to the data one
+    assert diskadmin.is_service({"fstype": "vfat", "size": 209715200}, 2)
+    data = {"parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "fstype": "exfat", "size": 511 << 30}
+    assert not diskadmin.is_service(data, 2)
+    assert not diskadmin.is_service({"fstype": "vfat", "size": 32 << 30}, 1)  # a FAT stick
