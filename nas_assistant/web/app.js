@@ -3620,7 +3620,8 @@ function askFormat(disk, button) {
   dialog.showModal();
 }
 
-$("disk-refresh").onclick = loadDisks;
+// The same list the setup screen shows (the classic one only works with protection mode off).
+$("disk-refresh").onclick = loadNasCandidates;
 
 document.querySelectorAll("#layout-switch button").forEach((button) => {
   button.onclick = () => {
