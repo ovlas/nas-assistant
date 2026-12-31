@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.4
+## 1.2.5
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- After ejecting the NAS disk: reactivate it, or choose another disk as the NAS disk (each with its own warning)
 - Disks mount with the classic mount call: under AppArmor the newer one failed with "already mounted or mount point busy"
 - The small service partition a Mac or Windows adds (EFI, Microsoft reserved…) is never offered as a disk
 - NAS disk set to the wrong partition: the setup screen says why it didn't open, and the right partition of the same disk can take its place
