@@ -19,6 +19,7 @@ body { margin: 0; display: flex; background: var(--home-bg); background-attachme
 button { font: inherit; color: inherit; }
 i[data-icon] { display: inline-flex; width: 20px; height: 20px; flex: none; }
 i[data-icon] svg { width: 100%; height: 100%; }
+i[data-icon] img.ha-logo { width: 100%; height: 100%; object-fit: contain; }
 
 /* --- Sidebar ------------------------------------------------------------- */
 .sidebar { width: 252px; flex: none; padding: 18px 12px; background: var(--sidebar); backdrop-filter: blur(20px);

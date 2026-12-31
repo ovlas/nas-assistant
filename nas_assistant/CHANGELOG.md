@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.7
+## 1.2.8
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- The "back to Home Assistant" buttons show Home Assistant's own icon, served by Home Assistant
 - Immich install: no more "Job does not exist" once the add-on store has finished (it forgets finished jobs)
 - Home Assistant's own disk is never used as the NAS disk, even if chosen in the Configuration tab
 - Disks mount with the classic mount call: under AppArmor the newer one failed with "already mounted or mount point busy"

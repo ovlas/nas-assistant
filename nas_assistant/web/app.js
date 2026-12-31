@@ -84,6 +84,21 @@ function paintIcons(root = document) {
   root.querySelectorAll("i[data-icon]").forEach((i) => { if (!i.innerHTML) i.innerHTML = icon(i.dataset.icon); });
 }
 
+// The "back to Home Assistant" buttons show Home Assistant's own icon, served by Home Assistant
+// itself (inside Home Assistant the page runs through ingress, on its address): the very logo of
+// the app they go back to, not a copy. Opened elsewhere, or if it can't load, the drawn one stays.
+function useHomeAssistantIcon() {
+  if (!location.pathname.startsWith("/api/hassio_ingress/")) return;
+  const probe = new Image();
+  probe.onload = () => document.querySelectorAll("#ha-menu i, #ha-menu-fab i").forEach((i) => {
+    const img = el("img", "ha-logo");
+    img.src = probe.src;
+    img.alt = "";
+    i.replaceChildren(img);
+  });
+  probe.src = "/static/icons/favicon-192x192.png";
+}
+
 // --- Helpers ------------------------------------------------------------------
 
 async function api(url, opts) {
@@ -3648,6 +3663,7 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
   btn.onclick = () => go(btn.dataset.space, btn.dataset.view);
 });
 paintIcons();
+useHomeAssistantIcon();
 
 api("api/me")
   .then((u) => {
