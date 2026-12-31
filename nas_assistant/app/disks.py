@@ -72,8 +72,13 @@ def _readable(path: str) -> bool:
             dev.read(512)
         return True
     except OSError as err:
-        print(f"Disk {path} is not readable: {err}", flush=True)
+        if path not in _told:  # once: the page asks again every few seconds
+            _told.add(path)
+            print(f"Disk {path} is not readable yet (not given to NAS Assistant): {err}", flush=True)
         return False
+
+
+_told: set = set()
 
 
 def _system_devices() -> set:

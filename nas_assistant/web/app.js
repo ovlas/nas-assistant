@@ -232,6 +232,11 @@ const stale = (seq) => seq !== renderSeq;
 function render() {
   renderSeq++;
   stopPicking();
+  // No NAS disk yet: the Disks page still works, every other page is the setup screen.
+  if (lastDiskState && lastDiskState !== "mounted") {
+    showSetup(state.view !== "disks", lastDiskState);
+    if (state.view !== "disks") return;
+  }
   $("gallery").innerHTML = "";
   $("files").innerHTML = "";
   $("crumbs").innerHTML = "";

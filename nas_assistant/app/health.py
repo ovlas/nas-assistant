@@ -44,8 +44,13 @@ def _smartctl(device: str) -> Optional[dict]:
             return data
         messages = (data.get("smartctl") or {}).get("messages") or []
         _why[device] = "; ".join(m.get("string", "") for m in messages)[:300] or "no SMART data"
-    log.info("SMART of %s not readable: %s", device, _why.get(device))
+    if device not in _told:  # once per disk, not at every check
+        _told.add(device)
+        log.info("SMART of %s not readable: %s", device, _why.get(device))
     return None
+
+
+_told: set = set()
 
 
 def _attr(data: dict, *ids: int) -> int:

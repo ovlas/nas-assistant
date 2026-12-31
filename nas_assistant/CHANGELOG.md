@@ -1,10 +1,12 @@
 # Changelog
 
-## 1.2.1
+## 1.2.2
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
 - Disks page: while there is no NAS disk, a new disk offers "Use as the NAS disk" first
+- No NAS disk yet: the menu leads back to the setup screen instead of "Couldn't load the home page"
+- A disk not given to NAS Assistant yet is noted once in the log, not at every check
 - Its own AppArmor profile: it may mount only its own disks, on its own folders, and write only there and in its settings
 - No full hardware access: Home Assistant gives the add-on only the disks chosen for it, with protection mode on
   (as the Disks page already did). The old disk list for protection mode off is gone
