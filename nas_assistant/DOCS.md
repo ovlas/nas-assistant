@@ -121,15 +121,19 @@ Apple TV, …: add its integration in Home Assistant first):
 - Each TV is listed once, with the player that really plays a link on it: **Google Cast**, then **DLNA**, then
   **AirPlay**. Home Assistant often knows a TV two or three times ("TV salotto", "TV salotto 2"): the Samsung, LG
   webOS, Android TV Remote, Bravia or Philips entries only change channels and open apps, so they are left out, and
-  so are the players hidden in Home Assistant. A TV known only that way isn't listed: add its *DLNA Digital Media
+  so are the players hidden in Home Assistant, and AirPlay speakers (HomePod). A TV known only that way isn't listed: add its *DLNA Digital Media
   Renderer* (or Google Cast) integration in Home Assistant.
 - In *Photos*, *Family photos* and in an album, **On the TV** starts a slideshow: photos for a few seconds each,
   videos to the end. A bar at the bottom shows what is playing, with **Stop**.
-- Photos are sent as Full HD JPEG, so iPhone HEIC photos show on every TV. Videos are sent as they are: a TV that
-  can't play a format (e.g. HEVC on an older Chromecast) shows nothing for it. Videos filmed with the phone held
-  upright are the exception: they are stored on their side with a note to turn them, which Chromecast ignores, so
-  the TV gets an upright Full HD copy. The first time it shows the first frame while the copy is made (about as
-  long as the video, on a small server); the copy is kept next to the thumbnails, so the next time is instant.
+- Photos are sent as Full HD JPEG, so iPhone HEIC photos show on every TV; each one is ready before the TV asks (in a
+  slideshow, the next photo is made while the current one shows). Videos are sent as they are: a TV that
+  can't play a format (e.g. HEVC on an older Chromecast) shows nothing for it. An **Apple TV** plays every video
+  from the iPhone as it is, at once. Videos filmed with the phone held upright are the exception for Google Cast and
+  DLNA: they are stored on their side with a note to turn them, which those TVs ignore, so the TV gets an upright
+  Full HD copy. The first time it shows the first frame while the copy is made (about half as long as the video, on a
+  small server); the copy is kept next to the thumbnails, so the next time is instant.
+- The page hears back as soon as the TV took the file. (With AirPlay, Home Assistant answers only when the video is
+  over: NAS Assistant keeps that call open in the background, since closing it would stop the Apple TV.)
 - The TV gets a secret link that works for a few hours and **only on the home network**: links coming through a
   tunnel such as Cloudflare are refused. The TV fetches the file from port 8456 of Home Assistant.
 

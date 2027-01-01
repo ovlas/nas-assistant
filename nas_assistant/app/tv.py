@@ -6,9 +6,14 @@ the TV then fetches the file straight from the add-on on the home network.
 
 Each link is a random secret that works for a few hours and only from the home network:
 requests coming through a tunnel (Cloudflare) are refused, so a link can't leak outside.
-Photos are sent as JPEG (TVs don't read HEIC), videos as they are, except the ones filmed
-with the phone upright: the picture is stored on its side with a note to turn it, which
-Chromecast ignores, so the TV gets an upright copy (made once, then kept).
+Photos are sent as JPEG (TVs don't read HEIC), made before the TV asks (the next photo of a
+slideshow while the current one shows). Videos go as they are, except, for Google Cast and
+DLNA, the ones filmed with the phone upright: the picture is stored on its side with a note to
+turn it, which those TVs ignore, so they get an upright copy (made once, then kept). An Apple
+TV reads the note (and the iPhone's HEVC) itself: it gets the original at once.
+
+Home Assistant answers an AirPlay "play" only when the video is over: the call is kept open
+in the background (closing it would stop the Apple TV) and the page hears back at once.
 """
 
 import asyncio
@@ -35,18 +40,21 @@ log = logging.getLogger("uvicorn.error")
 
 LINK_SECONDS = 4 * 3600
 PHOTO_SECONDS = 7  # each photo of a slideshow
+START_SECONDS = 6  # how long the page waits to hear that the TV took the file
 _links: Dict[str, tuple] = {}  # token -> (file, expires)
 _shows: Dict[str, asyncio.Task] = {}  # entity_id -> running slideshow
+_playing: Dict[str, asyncio.Task] = {}  # entity_id -> its play call, open while AirPlay plays
+_platforms: Dict[str, str] = {}  # entity_id -> integration (cast, dlna_dmr, apple_tv…)
 SUPERVISOR = "http://supervisor/core/api"
 
 
-async def _ha(method: str, path: str, body: Optional[dict] = None):
+async def _ha(method: str, path: str, body: Optional[dict] = None, timeout: float = 20):
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not token:
         raise HTTPException(503, "Home Assistant is not reachable")
     try:
         async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {token}"},
-                                         timeout=aiohttp.ClientTimeout(total=20)) as session:
+                                         timeout=aiohttp.ClientTimeout(total=timeout)) as session:
             async with session.request(method, SUPERVISOR + path, json=body) as resp:
                 if resp.status >= 300:
                     why = (await resp.text())[:200].strip()
@@ -67,6 +75,10 @@ PLAYS_LINKS = {"cast": (0, "Google Cast"), "dlna_dmr": (1, "DLNA"), "apple_tv": 
 REMOTE_ONLY = {"samsungtv", "webostv", "lg_netcast", "androidtv_remote", "androidtv", "braviatv",
                "philips_js", "vizio", "panasonic_viera", "samsungtv_smart", "samsungtv_tizen"}
 AUDIO_ONLY = {"music_assistant", "mass", "sonos", "squeezebox", "linkplay", "bluesound", "snapcast", "spotify"}
+# AirPlay speakers come from the same integration as the Apple TV: told apart by their model.
+SPEAKER_MODELS = ("homepod", "airport", "speaker", "soundbar")
+# These read the turn of a video filmed upright, and the iPhone's HEVC, by themselves.
+PLAYS_ORIGINALS = {"apple_tv"}
 
 
 def _base_name(name: str) -> str:
@@ -74,15 +86,37 @@ def _base_name(name: str) -> str:
     return re.sub(r"[\s_-]*\d+$", "", name.strip().casefold()) or name.strip().casefold()
 
 
+_cache: Dict[str, tuple] = {}  # what -> (until, value): the registries change rarely
+CACHE_SECONDS = 120
+
+
+async def _cached(what: str, command: str, key: str) -> Dict[str, dict]:
+    hit = _cache.get(what)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    try:
+        entries = await auth._ws_call(auth.SUPERVISOR_WS_URL, auth.SUPERVISOR_TOKEN, {"type": command}) or []
+        value = {e[key]: e for e in entries if isinstance(e, dict) and key in e}
+    except Exception as err:  # an older Home Assistant, or too big an answer: the plain list
+        log.info("%s not readable: %s", command, err)
+        return {}
+    _cache[what] = (time.monotonic() + CACHE_SECONDS, value)
+    return value
+
+
 async def _registry() -> Dict[str, dict]:
     """Which integration each entity comes from, and of which device (empty if unknown)."""
-    try:
-        entries = await auth._ws_call(auth.SUPERVISOR_WS_URL, auth.SUPERVISOR_TOKEN,
-                                      {"type": "config/entity_registry/list"}) or []
-        return {e["entity_id"]: e for e in entries if isinstance(e, dict) and "entity_id" in e}
-    except Exception as err:  # an older Home Assistant, or too big an answer: the plain list
-        log.info("Entity registry not readable: %s", err)
-        return {}
+    return await _cached("entities", "config/entity_registry/list", "entity_id")
+
+
+async def _devices() -> Dict[str, dict]:
+    """Each device's model (an AirPlay speaker is a HomePod), empty if unknown."""
+    return await _cached("devices", "config/device_registry/list", "id")
+
+
+def _speaker(name: str, device: dict) -> bool:
+    text = " ".join(str(device.get(k) or "") for k in ("model", "name", "name_by_user")) + " " + name
+    return any(word in text.casefold() for word in SPEAKER_MODELS)
 
 
 async def players() -> List[dict]:
@@ -90,7 +124,7 @@ async def players() -> List[dict]:
     not speakers (Music Assistant players are audio only). Each TV once: the entity of the
     integration that really plays a link on it, never the remote-control ones."""
     states = await _ha("GET", "/states")
-    registry = await _registry()
+    registry, devices = await asyncio.gather(_registry(), _devices())
     found = []
     for item in states:
         entity_id = item.get("entity_id", "")
@@ -103,8 +137,10 @@ async def players() -> List[dict]:
                 or not int(attrs.get("supported_features") or 0) & PLAY_MEDIA
                 or attrs.get("device_class") == "speaker" or "mass_player_type" in attrs
                 or platform in REMOTE_ONLY or platform in AUDIO_ONLY
+                or _speaker(attrs.get("friendly_name") or entity_id, devices.get(entry.get("device_id") or "", {}))
                 or entry.get("hidden_by") or entry.get("disabled_by")):
             continue
+        _platforms[entity_id] = platform
         rank, label = PLAYS_LINKS.get(platform, (3, platform))  # another integration: its name shows
         found.append({"id": entity_id, "name": attrs.get("friendly_name") or entity_id,
                       "state": item.get("state"), "playing": entity_id in _shows, "detail": label,
@@ -225,7 +261,7 @@ def _transcode(src: Path, out: Path) -> None:
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
                         "-vf", "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:"
                                "force_divisible_by=2,format=yuv420p",  # smaller only, never bigger
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                        "-c:v", "libx264", "-preset", "superfast", "-crf", "23",
                         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(partial)],
                        check=True, capture_output=True, timeout=3600)
         os.replace(partial, out)
@@ -239,18 +275,35 @@ def _poster(src: Path) -> Path:
     return media.make_thumbnail(src, "l", out)
 
 
-async def _tv_file(src: Path) -> Tuple[Path, bool]:
+async def _platform(entity_id: str) -> str:
+    if entity_id not in _platforms:
+        _platforms[entity_id] = ((await _registry()).get(entity_id) or {}).get("platform", "")
+    return _platforms[entity_id]
+
+
+async def _tv_file(src: Path, platform: str = "") -> Tuple[Path, bool]:
     """What the TV gets for a file: the file itself, or the upright copy of a turned video.
     The second value is False while that copy is still to be made."""
-    if media_kind(src.name) != "video" or not await asyncio.to_thread(rotation, src):
+    if media_kind(src.name) == "image":
+        await _photo_ready(src)
+        return src, True
+    if media_kind(src.name) != "video" or platform in PLAYS_ORIGINALS or not await asyncio.to_thread(rotation, src):
         return src, True
     out = _upright_path(src)
     return out, out.exists()
 
 
+async def _photo_ready(src: Path) -> None:
+    """Make the TV's JPEG of a photo now, so the TV doesn't wait for it when it asks."""
+    try:
+        await asyncio.to_thread(tv_photo, src)
+    except HTTPException:
+        pass  # unreadable: the TV's request says so
+
+
 async def _show(entity_id: str, base_url: str, src: Path, poster_first: bool = True) -> None:
     """Put one file on the TV; a turned video first as its upright still, then upright."""
-    target, ready = await _tv_file(src)
+    target, ready = await _tv_file(src, await _platform(entity_id))
     if not ready:
         if poster_first:
             poster = await asyncio.to_thread(_poster, src)
@@ -266,12 +319,22 @@ async def _show(entity_id: str, base_url: str, src: Path, poster_first: bool = T
 
 
 async def _play(entity_id: str, url: str, src: Path) -> None:
-    await _ha("POST", "/services/media_player/play_media", {
+    """Ask Home Assistant to play a link, and come back as soon as the TV took it. The call stays
+    open in the background: for AirPlay it ends only with the video, and closing it stops it."""
+    previous = _playing.pop(entity_id, None)
+    if previous:
+        previous.cancel()
+    call = asyncio.get_running_loop().create_task(_ha("POST", "/services/media_player/play_media", {
         "entity_id": entity_id,
         "media_content_id": url,
         "media_content_type": _content_type(src),
         "extra": {"title": src.name},
-    })
+    }, timeout=LINK_SECONDS))
+    _playing[entity_id] = call
+    try:
+        await asyncio.wait_for(asyncio.shield(call), START_SECONDS)  # an error in the first seconds reaches the page
+    except asyncio.TimeoutError:
+        pass  # still open: playing
 
 
 async def play(entity_id: str, base_url: str, files: List[Path], seconds: int = PHOTO_SECONDS) -> None:
@@ -279,7 +342,7 @@ async def play(entity_id: str, base_url: str, files: List[Path], seconds: int = 
     await stop(entity_id, quiet=True)
     if not files:
         raise HTTPException(400, "Nothing to show")
-    target, ready = await _tv_file(files[0])
+    target, ready = await _tv_file(files[0], await _platform(entity_id))
     if ready:
         await _play(entity_id, link(base_url, target), target)  # errors reach the page
     else:  # a video filmed upright, not turned yet: its still at once, the video when ready
@@ -295,6 +358,9 @@ async def _wait_video(entity_id: str) -> None:
     started = False
     for _ in range(3 * 3600 // 2):
         await asyncio.sleep(2)
+        call = _playing.get(entity_id)
+        if call and call.done():
+            return  # AirPlay's call ends with the video
         try:
             state = (await _ha("GET", f"/states/{entity_id}")).get("state")
         except HTTPException:
@@ -313,10 +379,17 @@ async def _slideshow(entity_id: str, base_url: str, files: List[Path], seconds: 
                 await _show(entity_id, base_url, src, poster_first=bool(index))
             if len(files) == 1:
                 break  # one video, now playing upright
+            following = files[index + 1] if index + 1 < len(files) else None
             if media_kind(src.name) == "video":
+                if following is not None and media_kind(following.name) == "image":
+                    await _photo_ready(following)
                 await _wait_video(entity_id)
             else:
-                await asyncio.sleep(seconds)
+                # The next photo is made while this one shows: it appears on time.
+                started = time.monotonic()
+                if following is not None and media_kind(following.name) == "image":
+                    await _photo_ready(following)
+                await asyncio.sleep(max(0.0, seconds - (time.monotonic() - started)))
     except asyncio.CancelledError:
         raise
     except Exception as err:  # the TV went away: stop quietly
@@ -330,6 +403,9 @@ async def stop(entity_id: str, quiet: bool = False) -> None:
     task = _shows.pop(entity_id, None)
     if task:
         task.cancel()
+    call = _playing.pop(entity_id, None)
+    if call:
+        call.cancel()
     if not quiet:
         try:
             await _ha("POST", "/services/media_player/media_stop", {"entity_id": entity_id})

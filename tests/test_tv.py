@@ -18,16 +18,20 @@ def state(entity_id, name, value="idle", features=PLAY, **attrs):
 
 @pytest.fixture
 def house(monkeypatch):
-    home = {"states": [], "registry": {}}
+    home = {"states": [], "registry": {}, "devices": {}}
 
-    async def ha(method, path, body=None):
+    async def ha(method, path, body=None, timeout=20):
         assert (method, path) == ("GET", "/states")
         return home["states"]
 
     async def registry():
         return home["registry"]
+
+    async def devices():
+        return home["devices"]
     monkeypatch.setattr(tv, "_ha", ha)
     monkeypatch.setattr(tv, "_registry", registry)
+    monkeypatch.setattr(tv, "_devices", devices)
     return home
 
 
@@ -161,3 +165,63 @@ def test_a_video_filmed_upright_reaches_the_tv_upright(monkeypatch):
     sent.clear()
     asyncio.run(watch([plain]))
     assert sent == [plain]
+
+
+def test_an_airplay_speaker_is_not_a_tv(house):
+    house["states"] = [state("media_player.apple_tv_salotto", "Apple TV Salotto", "unknown"),
+                       state("media_player.homepod_mini", "HomePod Mini", "idle"),
+                       state("media_player.cucina", "Cucina", "idle")]
+    house["registry"] = {**entry("media_player.apple_tv_salotto", "apple_tv", "a1"),
+                         **entry("media_player.homepod_mini", "apple_tv", "a2"),
+                         **entry("media_player.cucina", "apple_tv", "a3")}
+    house["devices"] = {"a1": {"model": "Apple TV 4K"}, "a2": {"model": "HomePod Mini"}, "a3": {"model": "HomePod (2nd generation)"}}
+    assert names(asyncio.run(tv.players())) == [("Apple TV Salotto", "AirPlay")]
+
+
+def test_the_page_hears_back_at_once_while_airplay_plays(monkeypatch):
+    """Home Assistant answers an AirPlay play only when the video ends: the page doesn't wait,
+    and the call stays open (closing it would stop the Apple TV) until the next file or Stop."""
+    calls = []
+
+    async def ha(method, path, body=None, timeout=20):
+        calls.append((body or {}).get("media_content_id", path))
+        if path.endswith("/play_media"):
+            await asyncio.sleep(3600)  # the video plays for an hour
+        return {}
+    monkeypatch.setattr(tv, "_ha", ha)
+    monkeypatch.setattr(tv, "START_SECONDS", 0.2)
+
+    async def go():
+        import time
+        started = time.monotonic()
+        await tv._play("media_player.apple_tv", "http://x/tv/a/film.mov", NAS / "film.mov")
+        assert time.monotonic() - started < 1
+        first = tv._playing["media_player.apple_tv"]
+        assert not first.done()
+        await tv._play("media_player.apple_tv", "http://x/tv/b/next.mov", NAS / "next.mov")
+        await asyncio.sleep(0)
+        assert first.cancelled()
+        await tv.stop("media_player.apple_tv")
+        assert "media_player.apple_tv" not in tv._playing
+    asyncio.run(go())
+
+
+def test_an_error_in_the_first_seconds_reaches_the_page(monkeypatch):
+    async def ha(method, path, body=None, timeout=20):
+        raise tv.HTTPException(502, "Home Assistant refused the request")
+    monkeypatch.setattr(tv, "_ha", ha)
+    with pytest.raises(tv.HTTPException):
+        asyncio.run(tv._play("media_player.tv", "http://x/tv/a/photo.jpg", NAS / "p.jpg"))
+
+
+@needs_ffmpeg
+def test_an_apple_tv_gets_the_original_at_once(monkeypatch):
+    plain, turned = upright_video("IMG_0002.MOV")
+    sent = []
+
+    async def play(entity_id, url, src):
+        sent.append(src)
+    monkeypatch.setattr(tv, "_play", play)
+    monkeypatch.setitem(tv._platforms, "media_player.apple_tv_salotto", "apple_tv")
+    asyncio.run(tv.play("media_player.apple_tv_salotto", "http://192.168.1.10:8456", [turned]))
+    assert sent == [turned] and not tv._upright_path(turned).exists()  # nothing to make, nothing to wait for
