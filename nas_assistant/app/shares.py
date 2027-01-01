@@ -276,7 +276,8 @@ def config_text(users: Dict[str, dict], root: Path, xattrs: bool) -> str:
         "  usershare path =",
         f"  log file = {RUN / 'smbd.log'}",
         "  max log size = 500",
-        "  log level = 1",
+        # Refused logins always; everything a computer asks with the add-on's "debug" log level.
+        f"  log level = {'3' if os.environ.get('NAS_LOG_LEVEL') == 'debug' else '1 auth_audit:2'}",
         # Files are written as the add-on writes them (it runs as root): the page and the
         # computer then see and change the same files.
         "  force user = root",
@@ -450,8 +451,8 @@ async def _serve() -> None:
 
 
 # What smbd says that helps when a computer can't connect (refused logins, errors), in the add-on's log.
-_SMBD_NOISE = ("idmap range not specified", "Copyright Andrew Tridgell", "Profiling turned", "smbd version",
-               "daemon 'smbd'", "get_remote_hostname failed")
+_SMBD_NOISE = ("idmap range not specified", "Copyright Andrew Tridgell", "Profiling turned",
+               "daemon 'smbd'")
 
 
 async def _relay(process) -> List[str]:
@@ -464,7 +465,7 @@ async def _relay(process) -> List[str]:
         if not text or any(noise in text for noise in _SMBD_NOISE):
             continue
         tail = (tail + [text])[-8:]
-        log.info("Network drive: %s", text[:400])
+        log.info("Network drive: %s", text[:600])
 
 
 async def _check_listening() -> None:
