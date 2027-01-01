@@ -31,6 +31,9 @@ const ICON_PATHS = {
   sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
   trash: '<path d="M4.5 6.5h15M9.5 6.5V4.8c0-.7.5-1.3 1.2-1.3h2.6c.7 0 1.2.6 1.2 1.3v1.7M6.5 6.5l.8 12.2c.1 1 .9 1.8 1.9 1.8h5.6c1 0 1.8-.8 1.9-1.8l.8-12.2"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  person: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+  hide: '<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 4l16 16"/>',
   blank: '',
   sort: '<path d="M7 4.5v15M3.5 16 7 19.5l3.5-3.5M14 6.5h6.5M14 11h4.5M14 15.5h2.5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
@@ -211,7 +214,7 @@ function fadeIn(img) {
 // --- Navigation ---------------------------------------------------------------
 
 function go(space, view, path = "", kind = "all") {
-  Object.assign(state, { space, view, path, kind });
+  Object.assign(state, { space, view, path, kind, find: null });
   closeMenu();
   const navView = view === "collection" ? "collections" : view;
   document.querySelectorAll(".nav-item").forEach((b) =>
@@ -308,6 +311,7 @@ const monthTitle = (key) => capitalize(new Intl.DateTimeFormat(LOCALE, { month: 
 const isGalleryView = () => state.view === "photos" || state.view === "videos";
 
 async function renderGallery() {
+  if (state.find) return renderFound();
   const where = t(state.space === "personal" ? "mySpace" : "family");
   const onlyVideos = state.view === "videos";
   setHeader(t(onlyVideos ? (state.space === "personal" ? "videos" : "familyVideos") : state.space === "personal" ? "photos" : "familyPhotos"), where);
@@ -367,6 +371,8 @@ async function renderGallery() {
   const sentinel = el("div", "gallery-more");
   gallery.append(sentinel);
   add(first.items);
+  // Search and the people Immich found, above the photos (own space, all photos).
+  if (state.view === "photos" && state.space === "personal" && state.kind === "all") discoverBar(seq);
 
   let loading = false;
   const more = async () => {
@@ -395,6 +401,130 @@ async function renderGallery() {
     for (let n = 0; index < 0 && n < 30 && await more(); n++) index = state.items.findIndex((i) => i.path === wanted);
     if (index >= 0) setTimeout(() => openViewer(index));
   }
+}
+
+// --- People and search: Immich's machine learning, shown in Photos --------------------------
+//
+// Immich reads each photo of the Immich folder: who is in it, and what it shows. Here that
+// becomes a search field ("spiaggia", "Natale", "cane") and a row of faces; what they find
+// are the same photos of the gallery, so the viewer, the TV, favorites and deleting work.
+
+const PEOPLE_LINK_NEEDED = "Link your Immich account again to see the people in your photos here";
+
+async function discoverBar(seq) {
+  let info;
+  try { info = await api("api/immich/discover"); } catch { return; }
+  if (stale(seq) || !info.active) return;
+  const bar = el("div", "discover");
+  const form = el("form", "find-form");
+  const input = el("input", "find-input");
+  Object.assign(input, { type: "search", enterKeyHint: "search", autocomplete: "off",
+    placeholder: t(info.search ? "findPlaceholder" : "findNamePlaceholder") });
+  input.setAttribute("aria-label", input.placeholder);
+  form.append(iconEl("search"), input);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const q = input.value.trim();
+    if (!q) return;
+    state.find = { type: "search", q };
+    render();
+  };
+  bar.append(form);
+  if (!info.search) bar.append(el("p", "find-note", t("findOff")));
+  if (info.link_needed) {
+    const note = el("div", "people-link");
+    const link = el("button", "btn small", t("peopleLinkButton"));
+    link.onclick = async () => {
+      if (!confirm(t("peopleLinkConfirm"))) return;
+      link.disabled = true;
+      try { await post("api/immich/link", {}); } catch (err) { link.disabled = false; return alert(err.message); }
+      if (state.immich) state.immich.can_delete = true;
+      render();
+    };
+    note.append(iconEl("person"), el("span", "", t("peopleLink")), link);
+    bar.append(note);
+  } else if (info.people && info.people.length) {
+    const row = el("div", "people-row");
+    for (const person of info.people) row.append(personChip(person));
+    bar.append(el("h2", "section-title", t("people")), row);
+  }
+  $("gallery").prepend(bar);
+}
+
+function personChip(person) {
+  const chip = el("button", "person");
+  const face = el("span", "person-face");
+  const img = el("img");
+  img.loading = "lazy";
+  img.alt = "";
+  fadeIn(img);
+  img.src = `api/immich/people/${person.id}/thumb`;
+  face.append(img);
+  chip.append(face, el("span", person.name ? "person-name" : "person-name unnamed", person.name || t("personAddName")));
+  chip.title = person.name || t("personUnnamed");
+  chip.onclick = () => {
+    state.find = { type: "person", id: person.id, name: person.name };
+    render();
+  };
+  return chip;
+}
+
+async function renderFound() {
+  const find = state.find;
+  const seq = renderSeq;
+  const title = find.type === "search" ? `“${find.q}”` : find.name || t("personUnnamed");
+  setHeader(title, t("findSearching"));
+  // Back to all photos; for a person, also name them or hide them.
+  const chips = $("chips");
+  const back = el("button", "chip active");
+  back.append(iconEl("close"), el("span", "", t("findClear")));
+  back.onclick = () => { state.find = null; render(); };
+  chips.append(back);
+  if (find.type === "person") {
+    const rename = el("button", "chip");
+    rename.append(iconEl("rename"), el("span", "", t("personRename")));
+    rename.onclick = async () => {
+      const name = prompt(t("personNamePrompt"), find.name || "");
+      if (name === null || name.trim() === (find.name || "")) return;
+      try { await post(`api/immich/people/${find.id}`, { name: name.trim() }); } catch (err) { return alert(err.message); }
+      find.name = name.trim();
+      render();
+    };
+    const hide = el("button", "chip");
+    hide.append(iconEl("hide"), el("span", "", t("personHide")));
+    hide.onclick = async () => {
+      if (!confirm(t("personHideConfirm", { name: find.name || t("personUnnamed") }))) return;
+      try { await post(`api/immich/people/${find.id}`, { hidden: "1" }); } catch (err) { return alert(err.message); }
+      state.find = null;
+      render();
+    };
+    chips.append(rename, hide);
+  }
+  let data;
+  try {
+    data = await api(find.type === "search" ? `api/immich/search?${qs({ q: find.q })}` : `api/immich/people/${find.id}/photos`);
+  } catch (err) {
+    return stale(seq) || showEmpty(t("findError"), err.message);
+  }
+  if (stale(seq)) return;
+  setHeader(title, find.type === "search" ? t("foundCount", { n: data.total })
+    : [t("photoCount", { n: data.images }), data.videos ? t("videoCount", { n: data.videos }) : ""].filter(Boolean).join(" · "));
+  $("tv-btn").hidden = !data.total;
+  $("select-btn").hidden = !data.total;
+  state.items = [];
+  picking.load = async () => data.items.map((i) => ({ path: i.path, size: i.size, fav: i.fav, day: new Date(i.taken * 1000).toISOString().slice(0, 10) }));
+  if (!data.total) {
+    return showEmpty(t("findNothingTitle"), t(find.type === "search" ? "findNothingText" : "personNothingText"));
+  }
+  const tiles = el("div", "tiles");
+  for (const item of data.items) {
+    state.items.push(item);
+    tiles.append(tile(item, state.items.length - 1));
+  }
+  const section = el("section", "month found");
+  section.append(tiles);
+  $("gallery").append(section);
+  paintPicking();
 }
 
 function tile(item, index) {

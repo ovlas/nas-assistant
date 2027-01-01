@@ -238,6 +238,45 @@ async def immich_link(user: User = Depends(current_user)):
     return {**await immich.link(user, _lan_ip()), **_app_qr()}
 
 
+# --- People and search in Photos (Immich's machine learning, shown here) ---------------
+
+def _with_favs(user: User, items: list) -> list:
+    favs = favorites.paths(user, "personal")
+    return [{**i, "fav": i["path"] in favs} for i in items]
+
+
+@app.get("/api/immich/discover")
+async def immich_discover(user: User = Depends(current_user)):
+    """What Photos can offer this person: search, and the people Immich found in their photos."""
+    return await immich.discover(user)
+
+
+@app.get("/api/immich/search")
+async def immich_search(q: str = "", user: User = Depends(current_user)):
+    items = _with_favs(user, await immich.search(user, q))
+    return {"query": q, "items": items, "total": len(items)}
+
+
+@app.get("/api/immich/people/{person_id}/photos")
+async def immich_person_photos(person_id: str, user: User = Depends(current_user)):
+    items = _with_favs(user, await immich.person_photos(user, person_id))
+    images = sum(1 for i in items if i["kind"] == "image")
+    return {"items": items, "total": len(items), "images": images, "videos": len(items) - images}
+
+
+@app.get("/api/immich/people/{person_id}/thumb")
+async def immich_person_thumb(person_id: str, user: User = Depends(current_user)):
+    data, kind = await immich.person_picture(user, person_id)
+    return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/api/immich/people/{person_id}")
+async def immich_person_update(person_id: str, name: Optional[str] = Form(None), hidden: Optional[str] = Form(None),
+                               user: User = Depends(current_user)):
+    """Name a person, or hide them from the row of faces."""
+    return await immich.update_person(user, person_id, name, None if hidden is None else hidden in ("1", "true"))
+
+
 _APP_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Immich</title>
 <style>body{{font:17px -apple-system,system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;
