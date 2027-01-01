@@ -102,17 +102,32 @@ def disk_roots() -> List[Path]:
 
 # Folders another program keeps, shown read only in a user's own space: user id -> the
 # folder at the top of their space (the Immich folder, see immich.py). Nothing in them can be
-# changed from here, or that program would lose track of its files.
+# changed from here, or that program would lose track of its files: deleting asks the program.
 READ_ONLY: Dict[str, str] = {}
+
+# Files of those folders in that program's own trash, kept on the disk until it is emptied:
+# user id -> paths in their space ("Immich/2026/12/IMG_0001.HEIC"). Listings and the gallery
+# leave them out: they are in Recently deleted.
+HIDDEN: Dict[str, set] = {}
+
+
+def kept_by(user: User, space: str, rel_path: str) -> str:
+    """The read-only folder a path is in ("Immich"), or "" for the user's own files."""
+    top = READ_ONLY.get(user.id)
+    if not top or space != "personal":
+        return ""
+    first = rel_path.strip("/").split("/", 1)[0]
+    return top if first.casefold() == top.casefold() else ""  # exFAT and NTFS: "immich" is "Immich"
 
 
 def check_writable(user: User, space: str, rel_path: str) -> None:
-    top = READ_ONLY.get(user.id)
-    if not top or space != "personal":
-        return
-    first = rel_path.strip("/").split("/", 1)[0]
-    if first.casefold() == top.casefold():  # exFAT and NTFS don't tell "immich" from "Immich"
+    top = kept_by(user, space, rel_path)
+    if top:
         raise HTTPException(403, f"The {top} folder is kept by {top}: manage these photos in the {top} app")
+
+
+def _hidden(user: User, space: str) -> set:
+    return HIDDEN.get(user.id, set()) if space == "personal" else set()
 
 
 def _require_disk() -> None:
@@ -235,15 +250,17 @@ def _listing(folder: str) -> list:
 
 def _files(user: User, space: str):
     """Every file of a space on every disk: yields (folder, name, size, mtime_ns, rel path, ctime)."""
+    hidden = _hidden(user, space)
     for _, root in roots(user, space):
         stack = [(str(root), "")]
         while stack:
             folder, rel = stack.pop()
             for name, is_dir, size, mtime, ctime in _listing(folder):
+                path = f"{rel}/{name}" if rel else name
                 if is_dir:
-                    stack.append((os.path.join(folder, name), f"{rel}/{name}" if rel else name))
-                else:
-                    yield folder, name, size, mtime, f"{rel}/{name}" if rel else name, ctime
+                    stack.append((os.path.join(folder, name), path))
+                elif path not in hidden:
+                    yield folder, name, size, mtime, path, ctime
 
 
 def warm() -> None:
@@ -276,10 +293,11 @@ def list_dir(user: User, space: str, rel_path: str) -> List[dict]:
         if rel_path.strip("/"):
             raise HTTPException(404, "Folder not found")
         folders = [_space_root(user, space)]
+    hidden, base = _hidden(user, space), _clean_rel(rel_path)
     entries = {}
     for folder in folders:
         for entry in os.scandir(folder):
-            if entry.name.startswith("."):
+            if entry.name.startswith(".") or (f"{base}/{entry.name}" if base else entry.name) in hidden:
                 continue
             stat = entry.stat()
             known = entries.get(entry.name)

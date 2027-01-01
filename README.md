@@ -27,7 +27,7 @@ plus a folder shared with the whole family, on a dedicated disk of your choice.
 - 🧷 Uses your disk as is (ext4, exFAT, NTFS): nothing is formatted unless you ask
 - ⏯️ Resumable uploads that survive dropped connections and large videos
 - 🌍 Speaks your language: follows your Home Assistant profile (English, Italiano, Español, Français, Deutsch)
-- 📱 Phone backup with the free **Immich** app (iPhone and Android): NAS Assistant installs Immich with one button, makes an account for each person, and their photos land in their own space. A step-by-step guide with a QR code to get the app, ticked off by itself when the first photos arrive
+- 📱 Phone backup with the free **Immich** app (iPhone and Android): NAS Assistant installs Immich with one button, makes an account for each person, and their photos land in their own space. A step-by-step guide with a QR code to get the app, ticked off by itself when the first photos arrive. Its photos are deleted from NAS Assistant like any other file: they go to Immich's own trash, shown in Recently deleted
 - 📲 Background uploads from the iPhone with an iOS Shortcut (Share menu or nightly automation)
 - 🧪 [NAS Assistant app](https://github.com/ovlas/nas-assistant-app) for iPhone and Android (beta, not in the stores)
 - 🏠 Everything stays local

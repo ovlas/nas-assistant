@@ -36,6 +36,33 @@ class FakeHome:
         self.stats = {}
         self.started_on_nas = True
         self.jobs_dropped = False
+        self.user_keys = {}  # a user's own key -> their Immich id
+        self.assets = []  # photos in Immich: {"id", "ownerId", "originalPath", "visibility", ...}
+        self.trash_days = 30
+
+    def add_photo(self, user, rel, data=b"photo", motion=None, owner="im-1"):
+        """A photo Immich filed (and its file on the disk); motion: the video of a Live Photo."""
+        n = len(self.assets) + 1
+        asset = {"id": f"00000000-0000-0000-0000-{n:012d}", "ownerId": owner, "visibility": "timeline",
+                 "originalPath": f"/mnt/{UUID}/.immich/library/{user}/{rel}", "isTrashed": False,
+                 "livePhotoVideoId": None, "updatedAt": "2026-12-31T10:00:00.000Z"}
+        # In Immich's library, and seen in the user's Immich folder (a bind mount, for real).
+        for full in (NAS / ".immich" / "library" / user / rel, NAS / "users" / user / "Immich" / rel):
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_bytes(data)
+        self.assets.append(asset)
+        if motion:
+            video = self.add_photo(user, motion, b"video", owner=owner)
+            video["visibility"] = "hidden"
+            asset["livePhotoVideoId"] = video["id"]
+        return asset
+
+    def _gone(self, asset):
+        self.assets.remove(asset)
+        path = asset["originalPath"].split(f"/mnt/{UUID}/.immich/", 1)[1]
+        (NAS / ".immich" / path).unlink(missing_ok=True)
+        user, rel = path.split("/", 2)[1:]
+        (NAS / "users" / user / "Immich" / rel).unlink(missing_ok=True)
 
     # --- Supervisor
     async def sv(self, method, path, body=None, timeout=60):
@@ -105,17 +132,27 @@ class FakeHome:
             self.initialized, self.admin = True, body
             return {"id": "admin-id"}
         if path == "/auth/login":
-            if body["password"] != self.admin["password"]:
+            if self.admin and body["email"] == self.admin["email"] and body["password"] == self.admin["password"]:
+                return {"accessToken": "token1"}
+            person = next((p for p in self.people if p["email"] == body["email"]), None)
+            if not person or person.get("password") != body["password"]:
                 raise immich.ImmichError(401, "Incorrect email or password")
-            return {"accessToken": "token1"}
+            return {"accessToken": "token-" + person["id"]}
+        if path == "/auth/logout":
+            return {"successful": True}
         if path == "/api-keys":
-            assert token == "token1" and body["permissions"] == ["all"]
-            self.keys.append(f"key{len(self.keys) + 1}")
-            return {"secret": self.keys[-1]}
+            if token == "token1":
+                assert body["permissions"] == ["all"]
+                self.keys.append(f"key{len(self.keys) + 1}")
+                return {"secret": self.keys[-1]}
+            assert token.startswith("token-im-") and body["permissions"] == immich.KEY_PERMISSIONS
+            secret = f"user-key-{len(self.user_keys) + 1}"
+            self.user_keys[secret] = token[len("token-"):]
+            return {"secret": secret}
         if path == "/system-config":
             if method == "PUT":
                 self.config = body
-            return dict(self.config)
+            return {**self.config, "trash": {"enabled": True, "days": self.trash_days}}
         if path == "/users/me":
             return {"isAdmin": key in self.keys}
         if path == "/admin/users":
@@ -134,6 +171,43 @@ class FakeHome:
             person = next(p for p in self.people if p["id"] == user_id)
             person.update(body)
             return person
+        # As a user, with their own key: only their own photos (the administrator can't).
+        if path in ("/search/metadata", "/assets", "/trash/restore/assets", "/trash/empty") or \
+                path.startswith("/assets/"):
+            owner = self.user_keys.get(key)
+            if not owner:
+                raise immich.ImmichError(401, "Invalid API key")
+            mine = [a for a in self.assets if a["ownerId"] == owner]
+            if path == "/search/metadata":
+                found = [a for a in mine if body.get("withDeleted") or "trashedAfter" in body or not a["isTrashed"]]
+                if "trashedAfter" in body:
+                    found = [a for a in found if a["isTrashed"]]
+                if "originalPath" in body:
+                    found = [a for a in found if body["originalPath"].lower() in a["originalPath"].lower()]
+                return {"assets": {"items": [dict(a) for a in found], "nextPage": None}}
+            if path.startswith("/assets/"):
+                return dict(next(a for a in mine if a["id"] == path.split("/")[2]))
+            picked = [a for a in mine if a["id"] in (body or {}).get("ids", [])]
+            if len(picked) != len((body or {}).get("ids", [])):
+                raise immich.ImmichError(400, "Not found or no asset.delete access")
+            if path == "/assets" and method == "DELETE":
+                for asset in picked:
+                    if body["force"]:
+                        self._gone(asset)
+                        motion = next((a for a in self.assets if a["id"] == asset["livePhotoVideoId"]), None)
+                        if motion:
+                            self._gone(motion)
+                    else:
+                        asset["isTrashed"] = True
+                return None
+            if path == "/trash/restore/assets":
+                for asset in picked:
+                    asset["isTrashed"] = False
+                return {"count": len(picked)}
+            if path == "/trash/empty":
+                for asset in [a for a in mine if a["isTrashed"]]:
+                    self._gone(asset)
+                return {"count": 0}
         raise immich.ImmichError(404, f"unexpected {method} {path}")
 
 
@@ -152,9 +226,12 @@ def home(monkeypatch, tmp_path):
         return ""
     monkeypatch.setattr(immich, "_log_tail", no_tail)
     immich._job.update(running=False, step=None, error=None, started=0.0)
+    immich._trash_days.clear()
     storage.READ_ONLY.clear()
+    storage.HIDDEN.clear()
     yield fake
     storage.READ_ONLY.clear()
+    storage.HIDDEN.clear()
     shutil.rmtree(NAS / ".immich", ignore_errors=True)
     for user in ("alice1", "bob1", "admin1"):
         shutil.rmtree(NAS / "users" / user / "Immich", ignore_errors=True)
@@ -495,7 +572,6 @@ def test_the_immich_folder_is_read_only(client, home, alice):
                                                        "to_space": "personal", "to_path": "Notes"}),
         client.post("/api/move", headers=alice, data={"space": "personal", "path": "Notes",
                                                        "to_space": "personal", "to_path": "Immich"}),
-        client.delete("/api/files", headers=alice, params={"space": "personal", "path": "Immich/2026/12/IMG_0001.HEIC"}),
         client.delete("/api/files", headers=alice, params={"space": "personal", "path": "Immich"}),
     ]
     assert [r.status_code for r in tries] == [403] * len(tries), [r.text for r in tries]
@@ -563,3 +639,197 @@ def test_a_setup_cut_short_after_the_admin_account_logs_in_again(home):
     assert immich._job["error"] and not immich.ready()  # no key saved while the setup is unfinished
     set_up(home)  # the administrator Immich already has is NAS Assistant's own: it logs in again
     assert immich.ready() and home.config["storageTemplate"]["enabled"] is True
+
+
+# --- Deleting Immich photos from NAS Assistant: through Immich's own trash ---------
+
+def listed(client, who, path):
+    r = client.get("/api/files", headers=as_user(who), params={"space": "personal", "path": path})
+    return [e["name"] for e in r.json()["entries"]]
+
+
+def in_trash(client, who="alice1"):
+    r = client.get("/api/trash", headers=as_user(who))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def delete(client, path, who="alice1"):
+    return client.delete("/api/files", headers=as_user(who), params={"space": "personal", "path": path})
+
+
+def test_turning_immich_on_keeps_a_key_of_the_user_for_deleting(client, home):
+    set_up(home)
+    activate(client)
+    account = immich.linked("alice1")
+    assert home.user_keys[account["api_key"]] == account["immich_id"]
+    assert client.get("/api/immich", headers=as_user("alice1")).json()["can_delete"] is True
+    # Only what deleting needs, and no session left behind.
+    assert ("immich", "POST", "/auth/logout", None) in home.calls
+
+
+def test_deleting_an_immich_photo_puts_it_in_immichs_trash(client, home, alice):
+    set_up(home)
+    activate(client)
+    photo = home.add_photo("alice1", "2026/12/IMG_0001.HEIC")
+    home.add_photo("alice1", "2026/12/IMG_0002.HEIC")
+    r = delete(client, "Immich/2026/12/IMG_0001.HEIC")
+    assert r.status_code == 200, r.text
+    item_id = r.json()["id"]
+    assert item_id == immich.TRASH_PREFIX + photo["id"]
+    # In Immich's trash (the app shows it there too); the file is Immich's to remove.
+    assert photo["isTrashed"] is True
+    assert (NAS / ".immich" / "library" / "alice1" / "2026/12/IMG_0001.HEIC").exists()
+    # Gone from the folder and the gallery, in Recently deleted with everything else.
+    assert listed(client, "alice1", "Immich/2026/12") == ["IMG_0002.HEIC"]
+    gallery = client.get("/api/photos", headers=alice, params={"space": "personal"}).json()["items"]
+    assert [i["path"] for i in gallery if i["path"].startswith("Immich/")] == ["Immich/2026/12/IMG_0002.HEIC"]
+    trash = in_trash(client)
+    assert trash["immich_ok"] is True
+    [item] = trash["items"]
+    assert item["id"] == item_id and item["name"] == "IMG_0001.HEIC" and item["immich"] is True
+    assert item["path"] == "Immich/2026/12/IMG_0001.HEIC" and item["expires"] - item["deleted"] == 30 * 86400
+    assert client.get("/api/home", headers=alice).json()["trash"] == 1
+    # Undo / Restore: out of Immich's trash, back in the folder.
+    r = client.post("/api/trash/restore", headers=alice, data={"id": item_id})
+    assert r.status_code == 200, r.text
+    assert r.json()["path"] == "Immich/2026/12/IMG_0001.HEIC"
+    assert photo["isTrashed"] is False
+    assert sorted(listed(client, "alice1", "Immich/2026/12")) == ["IMG_0001.HEIC", "IMG_0002.HEIC"]
+    assert in_trash(client)["items"] == []
+
+
+def test_deleting_for_good_goes_through_immich_too(client, home, alice):
+    set_up(home)
+    activate(client)
+    photo = home.add_photo("alice1", "2026/12/IMG_0001.HEIC")
+    item_id = delete(client, "Immich/2026/12/IMG_0001.HEIC").json()["id"]
+    assert client.delete("/api/trash", headers=alice, params={"id": item_id}).status_code == 200
+    assert photo not in home.assets
+    assert not (NAS / "users" / "alice1" / "Immich" / "2026/12/IMG_0001.HEIC").exists()
+    assert in_trash(client)["items"] == []
+
+
+def test_empty_trash_empties_immichs_trash_too(client, home, alice):
+    set_up(home)
+    activate(client)
+    home.add_photo("alice1", "2026/12/IMG_0001.HEIC")
+    (NAS / "users" / "alice1" / "notes.txt").write_text("x")
+    assert delete(client, "Immich/2026/12/IMG_0001.HEIC").status_code == 200
+    assert delete(client, "notes.txt").status_code == 200  # one Delete for every file
+    assert len(in_trash(client)["items"]) == 2
+    assert client.delete("/api/trash", headers=alice, params={"all": "1"}).status_code == 200
+    assert home.assets == [] and in_trash(client)["items"] == []
+
+
+def test_a_live_photo_goes_to_the_trash_with_its_video(client, home):
+    set_up(home)
+    activate(client)
+    photo = home.add_photo("alice1", "2026/12/IMG_0003.HEIC", motion="2026/12/IMG_0003.MOV")
+    # Deleting the short video deletes the Live Photo: both files leave the folder together.
+    r = delete(client, "Immich/2026/12/IMG_0003.MOV")
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == immich.TRASH_PREFIX + photo["id"] and photo["isTrashed"]
+    assert listed(client, "alice1", "Immich/2026/12") == []
+    [item] = in_trash(client)["items"]
+    assert item["name"] == "IMG_0003.HEIC" and item["size"] == len(b"photo") + len(b"video")
+
+
+def test_photos_deleted_in_the_immich_app_show_in_recently_deleted(client, home):
+    set_up(home)
+    activate(client)
+    photo = home.add_photo("alice1", "2026/12/IMG_0001.HEIC")
+    photo["isTrashed"] = True  # deleted on the phone
+    [item] = in_trash(client)["items"]
+    assert item["id"] == immich.TRASH_PREFIX + photo["id"]
+    assert listed(client, "alice1", "Immich/2026/12") == []
+    photo["isTrashed"] = False  # put back in the app: it shows again here
+    assert in_trash(client)["items"] == []
+    assert listed(client, "alice1", "Immich/2026/12") == ["IMG_0001.HEIC"]
+
+
+def test_photos_in_immichs_trash_stay_hidden_after_a_restart(client, home):
+    set_up(home)
+    activate(client)
+    home.add_photo("alice1", "2026/12/IMG_0001.HEIC")
+    assert delete(client, "Immich/2026/12/IMG_0001.HEIC").status_code == 200
+    storage.HIDDEN.clear()
+    immich.on_start()  # before Immich answers
+    assert listed(client, "alice1", "Immich/2026/12") == []
+
+
+def test_a_file_immich_doesnt_know_is_never_deleted(client, home):
+    set_up(home)
+    activate(client)
+    stray = NAS / "users" / "alice1" / "Immich" / "2026" / "12" / "stray.jpg"
+    stray.parent.mkdir(parents=True, exist_ok=True)
+    stray.write_bytes(b"x")
+    r = delete(client, "Immich/2026/12/stray.jpg")
+    assert r.status_code == 409 and "Immich doesn't know" in r.json()["detail"]
+    assert stray.exists()
+    # Nor the Immich folder itself, or its folders.
+    assert delete(client, "Immich").status_code == 403
+    assert delete(client, "Immich/2026").status_code == 409
+
+
+def test_other_peoples_photos_cant_be_deleted(client, home):
+    set_up(home)
+    activate(client)
+    activate(client, "bob1")
+    theirs = home.add_photo("alice1", "2026/12/IMG_0001.HEIC")
+    assert delete(client, "Immich/2026/12/IMG_0001.HEIC", who="bob1").status_code == 404  # not in bob's space
+    assert theirs["isTrashed"] is False
+
+
+def test_an_account_made_before_is_linked_once_with_a_new_password(client, home, alice):
+    set_up(home)
+    activate(client)
+    config = immich._load()
+    config["users"]["alice1"].pop("api_key")  # made by 1.1, which kept no key
+    immich._save(config)
+    home.add_photo("alice1", "2026/12/IMG_0001.HEIC")
+    r = delete(client, "Immich/2026/12/IMG_0001.HEIC")
+    assert r.status_code == 409 and r.json()["detail"] == immich.LINK_NEEDED
+    assert client.get("/api/immich", headers=alice).json()["can_delete"] is False
+    r = client.post("/api/immich/link", headers=alice)
+    assert r.status_code == 200, r.text
+    assert r.json()["password"]  # shown once, like any new password
+    assert delete(client, "Immich/2026/12/IMG_0001.HEIC").status_code == 200
+
+
+def test_a_key_deleted_in_immich_asks_to_link_again(client, home):
+    set_up(home)
+    activate(client)
+    home.add_photo("alice1", "2026/12/IMG_0001.HEIC")
+    home.user_keys.clear()
+    r = delete(client, "Immich/2026/12/IMG_0001.HEIC")
+    assert r.status_code == 409 and r.json()["detail"] == immich.LINK_NEEDED
+    assert not immich.can_delete("alice1")
+
+
+def test_recently_deleted_still_opens_when_immich_is_down(client, home):
+    set_up(home)
+    activate(client)
+    (NAS / "users" / "alice1" / "notes.txt").write_text("x")
+    assert delete(client, "notes.txt").status_code == 200
+
+    async def down(*args, **kwargs):
+        raise immich.ImmichError(0, "Immich is not reachable (ClientConnectorError)")
+    immich._api = down  # restored by the fixture's monkeypatch of _api
+    trash = in_trash(client)
+    assert trash["immich_ok"] is False and [i["name"] for i in trash["items"]] == ["notes.txt"]
+    client.delete("/api/trash", headers=as_user("alice1"), params={"all": "1"})
+
+
+def test_favorites_of_a_live_photo_come_back_with_it(client, home, alice):
+    set_up(home)
+    activate(client)
+    home.add_photo("alice1", "2026/12/IMG_0003.HEIC", motion="2026/12/IMG_0003.MOV")
+    for path in ("Immich/2026/12/IMG_0003.HEIC", "Immich/2026/12/IMG_0003.MOV"):
+        r = client.post("/api/favorites", headers=alice, data={"space": "personal", "path": path, "favorite": "1"})
+        assert r.status_code == 200, r.text
+    item_id = delete(client, "Immich/2026/12/IMG_0003.HEIC").json()["id"]
+    assert client.get("/api/favorites", headers=alice).json()["entries"] == []
+    assert client.post("/api/trash/restore", headers=alice, data={"id": item_id}).status_code == 200
+    favs = sorted(e["path"] for e in client.get("/api/favorites", headers=alice).json()["entries"])
+    assert favs == ["Immich/2026/12/IMG_0003.HEIC", "Immich/2026/12/IMG_0003.MOV"]

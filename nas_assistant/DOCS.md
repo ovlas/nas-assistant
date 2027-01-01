@@ -104,6 +104,11 @@ Photos and videos can be shown on any TV or player Home Assistant knows (Chromec
 Apple TV, …: add its integration in Home Assistant first):
 
 - In the viewer, the **TV** button plays the photo or video on the TV you pick (the last one is remembered).
+- Each TV is listed once, with the player that really plays a link on it: **Google Cast**, then **DLNA**, then
+  **AirPlay**. Home Assistant often knows a TV two or three times ("TV salotto", "TV salotto 2"): the Samsung, LG
+  webOS, Android TV Remote, Bravia or Philips entries only change channels and open apps, so they are left out, and
+  so are the players hidden in Home Assistant. A TV known only that way isn't listed: add its *DLNA Digital Media
+  Renderer* (or Google Cast) integration in Home Assistant.
 - In *Photos*, *Family photos* and in an album, **On the TV** starts a slideshow: photos for a few seconds each,
   videos to the end. A bar at the bottom shows what is playing, with **Stop**.
 - Photos are sent as Full HD JPEG, so iPhone HEIC photos show on every TV. Videos are sent as they are: a TV that
@@ -246,8 +251,13 @@ photos and videos already arrived.
 
 **Where the photos go.** Immich files them by year and month, and they appear in the **Immich** folder of your
 space (`Immich/2026/12/IMG_0001.HEIC`), so they are in your Photos, your collections and the nightly backup like
-everything else. That folder is **read only** in NAS Assistant: delete or edit those photos in the Immich app, or
-Immich would lose track of them. Copy a photo elsewhere if you want to keep it in another folder.
+everything else. That folder is **read only** in NAS Assistant (no renaming, moving or new files there, or Immich
+would lose track of them), but its photos are deleted like any other file: NAS Assistant asks Immich to put them in
+Immich's own trash, as if they had been deleted in the app. They show in **Recently deleted** with everything else,
+where they can be restored or deleted for good; photos deleted in the Immich app show there too. A Live Photo goes
+with its short video. A file of that folder Immich doesn't know is never deleted. For accounts made before 1.2.14, the
+first delete links the account once: it makes a new Immich password (the phone stays logged in; make a new one in
+**Phone backup** whenever needed). Copy a photo elsewhere if you want to keep it in another folder.
 
 **How it works.** Everything Immich keeps is in the hidden `.immich` folder at the top of the NAS disk, and only
 that folder is given to Immich (its `localdisks` option): the rest of the disk stays out of its sight. Immich's

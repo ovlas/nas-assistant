@@ -102,6 +102,7 @@ async def find_home_address():
 def show_immich_folders():
     # The Immich folder of each user who has one appears, read only, in their space.
     immich.on_start()
+    asyncio.get_running_loop().create_task(immich.keep_in_step())
 
 
 @app.on_event("startup")
@@ -225,6 +226,12 @@ async def immich_activate(user: User = Depends(current_user)):
 @app.post("/api/immich/password")
 async def immich_password(user: User = Depends(current_user)):
     return {**await immich.new_password(user, _lan_ip()), **_app_qr()}
+
+
+@app.post("/api/immich/link")
+async def immich_link(user: User = Depends(current_user)):
+    """Once, for accounts made before 1.2.14: the key NAS Assistant deletes photos with."""
+    return {**await immich.link(user, _lan_ip()), **_app_qr()}
 
 
 _APP_PAGE = """<!doctype html><html><head><meta charset="utf-8">
@@ -704,7 +711,7 @@ def home(user: User = Depends(current_user)):
         "recent": storage.recent_files(user, "personal", 8, skip_kinds=("image", "video")),
         "family": storage.recent_files(user, "family", 5),
         "favorites": media.with_created(favorites.listing(user, "personal")[:6]),
-        "trash": storage.trash_count(user),
+        "trash": storage.trash_count(user) + immich.trash_count(user.id),
     }
 
 
@@ -1065,13 +1072,22 @@ async def cleanup_scan(request: Request, user: User = Depends(current_user)):
 
 
 @app.get("/api/trash")
-def trash(user: User = Depends(current_user)):
-    return {"items": storage.list_trash(user), "days": storage.TRASH_DAYS}
+async def trash(user: User = Depends(current_user)):
+    """Recently deleted: NAS Assistant's own trash and the user's Immich trash, together."""
+    items = await run_in_threadpool(storage.list_trash, user)
+    immich_ok = True
+    try:
+        items += await immich.list_trash(user)
+    except HTTPException as err:  # Immich not answering: its photos show when it is back
+        log.warning("Immich trash: %s", err.detail)
+        immich_ok = False
+    items.sort(key=lambda i: i["deleted"], reverse=True)
+    return {"items": items, "days": storage.TRASH_DAYS, "immich_ok": immich_ok}
 
 
 @app.get("/api/trash/thumb")
 async def trash_thumb(id: str, size: str = "s", user: User = Depends(current_user)):
-    src = storage.trash_file(user, id)
+    src = immich.trash_file(user, id) if id.startswith(immich.TRASH_PREFIX) else storage.trash_file(user, id)
     out = media.thumb_path(src, size)
     if not out.exists():
         async with _thumb_slots:
@@ -1083,20 +1099,30 @@ async def trash_thumb(id: str, size: str = "s", user: User = Depends(current_use
 @app.post("/api/trash/restore")
 async def restore(request: Request, user: User = Depends(current_user)):
     (item_id,) = await _fields(request, "id")
-    result = await run_in_threadpool(storage.restore, user, item_id)
-    links, old = result.pop("links"), result.pop("from")  # other users can be in the links: not for the client
-    favorites.restored(user, links.get("favorites", []), result["space"], old, result["path"])
-    albums.restored(user, links.get("collections", []), result["space"], old, result["path"])
+    if item_id.startswith(immich.TRASH_PREFIX):
+        result = await immich.restore(user, item_id)
+        # Back where it was, with its Live Photo video: every link as it was.
+        old = new = ""
+    else:
+        result = await run_in_threadpool(storage.restore, user, item_id)
+        old, new = result["from"], result["path"]
+    links = result.pop("links")  # other users can be in the links: not for the client
+    result.pop("from")
+    favorites.restored(user, links.get("favorites", []), result["space"], old, new)
+    albums.restored(user, links.get("collections", []), result["space"], old, new)
     return result
 
 
 @app.delete("/api/trash")
-def delete_forever(id: str = "", all: bool = False, user: User = Depends(current_user)):
-    """Delete one item for good, or empty the whole trash with all=1."""
+async def delete_forever(id: str = "", all: bool = False, user: User = Depends(current_user)):
+    """Delete one item for good, or empty the whole trash with all=1 (Immich's too)."""
     if all:
-        storage.empty_trash(user)
+        await run_in_threadpool(storage.empty_trash, user)
+        await immich.empty_trash(user)
+    elif id.startswith(immich.TRASH_PREFIX):
+        await immich.delete_forever(user, id)
     elif id:
-        storage.delete_forever(user, id)
+        await run_in_threadpool(storage.delete_forever, user, id)
     else:
         raise HTTPException(422, "Required fields: id")
     return {"ok": True}
@@ -1187,6 +1213,17 @@ async def download_by_link(token: str, name: str, inline: bool = False):
 
 @app.delete("/api/files")
 async def delete(space: str, path: str, user: User = Depends(current_user)):
+    """One Delete for every file: the photos Immich keeps go to Immich's trash (through
+    Immich, which keeps track of them), the others to NAS Assistant's. Both are in
+    Recently deleted, and Undo works the same."""
+    if storage.kept_by(user, space, path):
+        item_id, paths = await immich.trash(user, path)
+        links: dict = {"favorites": [], "collections": []}
+        for gone in paths:
+            links["favorites"] += favorites.removed(user, space, gone)
+            links["collections"] += albums.removed(user, space, gone)
+        await immich.keep_links(user, item_id, links)
+        return {"id": item_id}
     item_id = storage.move_to_trash(user, space, path)
     storage.keep_links(user, item_id, {"favorites": favorites.removed(user, space, path),
                                        "collections": albums.removed(user, space, path)})

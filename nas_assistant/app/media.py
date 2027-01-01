@@ -185,6 +185,13 @@ GALLERY_SECONDS = 20
 _galleries: Dict[tuple, tuple] = {}  # (user, space) -> (when, items, full paths)
 
 
+def forget(user_id: str) -> None:
+    """Read the gallery again next time: a change its folders can't tell (a photo that went to
+    Immich's trash stays on the disk, only hidden)."""
+    for key in [k for k in _galleries if k[0] == user_id]:
+        _galleries.pop(key, None)
+
+
 def gallery(user: User, space: str) -> List[dict]:
     """Every photo and video of a space, newest first (items are shared: don't change them)."""
     return _gallery(user, space)[0]

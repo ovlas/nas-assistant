@@ -23,7 +23,7 @@ import aiohttp
 from fastapi import HTTPException, Request
 from PIL import Image, ImageOps
 
-from . import media
+from . import auth, media
 from .kinds import media_kind
 
 log = logging.getLogger("uvicorn.error")
@@ -39,36 +39,75 @@ async def _ha(method: str, path: str, body: Optional[dict] = None):
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not token:
         raise HTTPException(503, "Home Assistant is not reachable")
-    async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {token}"},
-                                     timeout=aiohttp.ClientTimeout(total=20)) as session:
-        async with session.request(method, SUPERVISOR + path, json=body) as resp:
-            if resp.status >= 300:
-                raise HTTPException(502, "Home Assistant refused the request")
-            return await resp.json(content_type=None)
+    try:
+        async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {token}"},
+                                         timeout=aiohttp.ClientTimeout(total=20)) as session:
+            async with session.request(method, SUPERVISOR + path, json=body) as resp:
+                if resp.status >= 300:
+                    why = (await resp.text())[:200].strip()
+                    log.warning("Home Assistant %s %s: %s %s", method, path, resp.status, why)
+                    raise HTTPException(502, "Home Assistant refused the request")
+                return await resp.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        raise HTTPException(503, "Home Assistant is not reachable")
 
 
 PLAY_MEDIA = 512  # MediaPlayerEntityFeature.PLAY_MEDIA
 
+# The same TV is often known to Home Assistant two or three times, once per integration
+# ("TV salotto", "TV salotto 2"…). Only some of them can play a link:
+PLAYS_LINKS = {"cast": (0, "Google Cast"), "dlna_dmr": (1, "DLNA"), "apple_tv": (2, "AirPlay")}
+# …while these say they play media but only change channels and open apps: sent a photo,
+# Samsung and LG do nothing at all, the others answer with an error.
+REMOTE_ONLY = {"samsungtv", "webostv", "lg_netcast", "androidtv_remote", "androidtv", "braviatv",
+               "philips_js", "vizio", "panasonic_viera"}
+
+
+async def _registry() -> Dict[str, dict]:
+    """Which integration each entity comes from, and of which device (empty if unknown)."""
+    try:
+        entries = await auth._ws_call(auth.SUPERVISOR_WS_URL, auth.SUPERVISOR_TOKEN,
+                                      {"type": "config/entity_registry/list"}) or []
+        return {e["entity_id"]: e for e in entries if isinstance(e, dict) and "entity_id" in e}
+    except Exception as err:  # an older Home Assistant, or too big an answer: the plain list
+        log.info("Entity registry not readable: %s", err)
+        return {}
+
 
 async def players() -> List[dict]:
-    """The players of the house that can show a picture: they accept a link to play,
-    and are not speakers (Music Assistant players are audio only)."""
+    """The players of the house that can show a picture: they accept a link to play, and are
+    not speakers (Music Assistant players are audio only). Each TV once: the entity of the
+    integration that really plays a link on it, never the remote-control ones."""
     states = await _ha("GET", "/states")
+    registry = await _registry()
     found = []
     for item in states:
         entity_id = item.get("entity_id", "")
         attrs = item.get("attributes") or {}
-        if (not entity_id.startswith("media_player.") or item.get("state") in ("unavailable", "unknown")
+        entry = registry.get(entity_id) or {}
+        platform = entry.get("platform", "")
+        waking = item.get("state") == "unknown" and platform in PLAYS_LINKS  # Cast, before its first news
+        if (not entity_id.startswith("media_player.") or item.get("state") == "unavailable"
+                or (item.get("state") == "unknown" and not waking)
                 or not int(attrs.get("supported_features") or 0) & PLAY_MEDIA
-                or attrs.get("device_class") == "speaker" or "mass_player_type" in attrs):
+                or attrs.get("device_class") == "speaker" or "mass_player_type" in attrs
+                or platform in REMOTE_ONLY or entry.get("hidden_by") or entry.get("disabled_by")):
             continue
+        rank, label = PLAYS_LINKS.get(platform, (3, ""))
         found.append({"id": entity_id, "name": attrs.get("friendly_name") or entity_id,
-                      "state": item.get("state"), "playing": entity_id in _shows, "detail": ""})
-    # Two integrations for the same TV share its name: tell them apart.
+                      "state": item.get("state"), "playing": entity_id in _shows, "detail": label,
+                      "_rank": rank, "_device": entry.get("device_id") or entity_id})
+    # One TV seen by Cast and by DLNA is still one TV: the better of the two.
+    best: Dict[str, dict] = {}
+    for player in sorted(found, key=lambda p: p["_rank"]):
+        best.setdefault(player["_device"], player)
+    found = list(best.values())
+    # Two players still sharing a name: tell them apart.
     names = [p["name"] for p in found]
     for player in found:
-        if names.count(player["name"]) > 1:
+        if names.count(player["name"]) > 1 and not player["detail"]:
             player["detail"] = player["id"].split(".", 1)[1]
+        del player["_rank"], player["_device"]
     return sorted(found, key=lambda p: (p["state"] == "off", p["name"].lower()))
 
 

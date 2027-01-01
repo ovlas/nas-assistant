@@ -10,10 +10,13 @@ Android backs up photos and videos in the background. NAS Assistant does the res
 - it gives a Home Assistant user an Immich account when they ask for one. Immich files their
   photos in .immich/library/<their HA user id>/<year>/<month>/, and that folder shows up,
   read only, as "Immich" in their own space: in their gallery, their collections and the
-  nightly backup, like everything else.
+  nightly backup, like everything else;
+- deleting one of those photos asks Immich to put it in its own trash (see the end of this
+  file): NAS Assistant never takes a file from Immich's folder itself, or Immich would lose
+  track of it. Immich's trash shows in Recently deleted, with everything else.
 
-Nothing here ever deletes a photo. Immich only works with ext4 and exFAT NAS disks: an NTFS
-disk mounted by two add-ons at once is not safe.
+Immich only works with ext4 and exFAT NAS disks: an NTFS disk mounted by two add-ons at once
+is not safe.
 """
 
 import asyncio
@@ -24,14 +27,16 @@ import re
 import secrets
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import aiohttp
 from fastapi import HTTPException
 
-from . import disks, storage
+from . import disks, media, storage
 from .auth import User
+from .kinds import kind_of
 
 log = logging.getLogger("uvicorn.error")
 
@@ -197,9 +202,11 @@ def hide_folders() -> None:
 
 
 def on_start() -> None:
-    """At startup: the Immich folders of the users who have one appear in their spaces."""
+    """At startup: the Immich folders of the users who have one appear in their spaces,
+    without the photos in Immich's trash."""
     for user_id in _load().get("users") or {}:
         show_folder(user_id)
+    load_hidden()
 
 
 def _folder_in_the_way(user_id: str) -> bool:
@@ -795,17 +802,28 @@ async def activate(user: User, lan_ip: str) -> dict:
         config = _load()
         config.setdefault("users", {})[user.id] = {"immich_id": mine.get("id"), "email": mine.get("email")}
         _save(config)
+        await _keep_key(user.id, mine.get("email"), password)
     show_folder(user.id)
     return {"email": mine.get("email"), "password": password, "server": server_url(lan_ip)}
 
 
-async def new_password(user: User, lan_ip: str) -> dict:
+async def new_password(user: User, lan_ip: str, need_key: bool = False) -> dict:
+    """A new Immich password (the phone stays logged in: Immich keeps its sessions). With it
+    NAS Assistant also gets the key it deletes photos with, if it has none yet."""
     account = linked(user.id)
     if not account:
         raise HTTPException(409, "Immich is not active for you")
     password = _password()
     await _admin("PATCH", f"/admin/users/{account['immich_id']}", {"password": password, "shouldChangePassword": False})
+    if not account.get("api_key") and not await _keep_key(user.id, account.get("email"), password) and need_key:
+        raise HTTPException(502, "Immich: your account could not be linked, try again")
     return {"email": account.get("email"), "password": password, "server": server_url(lan_ip)}
+
+
+async def link(user: User, lan_ip: str) -> dict:
+    """For accounts made before 1.2.14, which have no key: one is made, with a new password
+    (only Immich knows the old one)."""
+    return await new_password(user, lan_ip, need_key=True)
 
 
 async def progress(user: User) -> dict:
@@ -849,6 +867,7 @@ async def status(user: User, lan_ip: str) -> dict:
         "can_take_over": setup == "failed" and bool(_job.get("can_take_over")),
         "can_install": bool(TOKEN) and user.is_admin,
         "active": bool(account),
+        "can_delete": bool((account or {}).get("api_key")),
         "email": (account or {}).get("email"),
         "folder": FOLDER,
         "apps": APPS,
@@ -870,3 +889,372 @@ async def status(user: User, lan_ip: str) -> dict:
         result.update(fstype=disk["fstype"], disk_ok=disk["fstype"] in SUPPORTED_FS,
                       memory=total, search_default=total >= ML_MEMORY or not total)
     return result
+
+
+# --- Deleting photos: through Immich's own trash ---------------------------------
+#
+# Immich lets only the owner of a photo delete it, not its administrator, so each user gets
+# a key of their own (made when they turn Immich on, or once with a new password for the
+# accounts made before 1.2.14). A photo deleted here goes to Immich's trash, as if it had been
+# deleted in the app: its file stays on the disk until the trash is emptied (Immich does
+# that), so NAS Assistant only hides it (storage.HIDDEN) and shows it in Recently deleted.
+# Immich is the one that knows what is in its trash: photos deleted in the Immich app show
+# up in Recently deleted too, and the ones put back there show again here.
+
+KEY_PERMISSIONS = ["asset.read", "asset.view", "asset.delete"]
+TRASH_PREFIX = "immich-"  # ids of Immich's trash items in Recently deleted
+LINK_NEEDED = "Link your Immich account to delete its photos from here"
+SYNC_SECONDS = 15 * 60
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_trash_days: Dict[str, float] = {}
+
+
+async def _keep_key(user_id: str, email: Optional[str], password: str) -> bool:
+    """Log in as the user once and keep a key of theirs (only for deleting photos)."""
+    config = _load()
+    try:
+        login = await _api("POST", "/auth/login", {"email": email, "password": password}, config=config) or {}
+        token = login.get("accessToken", "")
+        created: dict = {}
+        for permissions in (KEY_PERMISSIONS, ["all"]):  # Immich before 1.116 only knows "all"
+            try:
+                created = await _api("POST", "/api-keys", {"name": "NAS Assistant", "permissions": permissions},
+                                     token=token, config=config) or {}
+                break
+            except ImmichError as err:
+                if err.status != 400:
+                    raise
+        try:
+            await _api("POST", "/auth/logout", token=token, config=config)  # no session left behind
+        except ImmichError:
+            pass
+    except ImmichError as err:
+        log.warning("Immich key for %s: %s", user_id, err)
+        return False
+    key = created.get("secret", "")
+    config = _load()
+    account = (config.get("users") or {}).get(user_id)
+    if not key or not account:
+        return False
+    account["api_key"] = key
+    _save(config)
+    return True
+
+
+def can_delete(user_id: str) -> bool:
+    return bool((linked(user_id) or {}).get("api_key"))
+
+
+async def _mine(user_id: str, method: str, path: str, body: Optional[dict] = None) -> object:
+    """An Immich call as the user, with their own key."""
+    config = _load()
+    account = (config.get("users") or {}).get(user_id) or {}
+    if not account.get("api_key"):
+        raise HTTPException(409, LINK_NEEDED)
+    try:
+        return await _api(method, path, body, key=account["api_key"], config=config)
+    except ImmichError as err:
+        if err.status == 401:  # the key was deleted in Immich: link again
+            config = _load()
+            ((config.get("users") or {}).get(user_id) or {}).pop("api_key", None)
+            _save(config)
+            raise HTTPException(409, LINK_NEEDED)
+        log.warning("Immich %s %s: %s", method, path, err)
+        raise HTTPException(503 if err.status in (0, 502, 503) else 502, f"Immich: {err}")
+
+
+def _needle(user_id: str) -> str:
+    return f"/library/{user_id}/"
+
+
+def _space_path(user_id: str, original: str) -> str:
+    """Immich's path of a file (/mnt/<uuid>/.immich/library/<user>/2026/12/IMG_0001.HEIC, or
+    another prefix: it depends on the add-on) -> its path in the user's space."""
+    at = (original or "").find(_needle(user_id))
+    return f"{FOLDER}/{original[at + len(_needle(user_id)):]}" if at >= 0 else ""
+
+
+def _inside(path: str) -> str:
+    """"Immich/2026/12/IMG_0001.HEIC" -> "2026/12/IMG_0001.HEIC"."""
+    parts = path.strip("/").split("/", 1)
+    return parts[1].strip("/") if len(parts) == 2 else ""
+
+
+async def _search(user_id: str, body: dict) -> List[dict]:
+    found = await _mine(user_id, "POST", "/search/metadata", body) or {}
+    return ((found.get("assets") or {}).get("items")) or []
+
+
+async def _find(user_id: str, rel: str) -> dict:
+    """The photo a file of the Immich folder is, or an error: nothing is deleted on a guess."""
+    wanted = _needle(user_id) + rel
+    items = await _search(user_id, {"originalPath": wanted, "withDeleted": True, "size": 50})
+    owner = (linked(user_id) or {}).get("immich_id")
+    mine = [a for a in items if not owner or a.get("ownerId") in (None, owner)]
+    exact = [a for a in mine if (a.get("originalPath") or "").endswith(wanted)]
+    if not exact:  # exFAT: the file name may differ in case only
+        exact = [a for a in mine if (a.get("originalPath") or "").casefold().endswith(wanted.casefold())]
+    if len(exact) != 1:
+        raise HTTPException(409, "Immich doesn't know this file, so it was not deleted")
+    return exact[0]
+
+
+async def _path_of(user_id: str, asset_id: str) -> str:
+    try:
+        return _space_path(user_id, (await _mine(user_id, "GET", f"/assets/{asset_id}") or {}).get("originalPath", ""))
+    except HTTPException:
+        return ""
+
+
+async def _pair(user_id: str, asset: dict) -> Tuple[dict, List[str]]:
+    """A Live Photo is a photo and a short video, two files: they go to the trash together."""
+    if asset.get("visibility") == "hidden":  # the video of a Live Photo: find its photo
+        path = _space_path(user_id, asset.get("originalPath", ""))
+        stem = os.path.splitext(_inside(path))[0]
+        for other in await _search(user_id, {"originalPath": _needle(user_id) + stem + ".", "size": 50}):
+            if other.get("livePhotoVideoId") == asset.get("id"):
+                asset = other
+                break
+    paths = [_space_path(user_id, asset.get("originalPath", ""))]
+    if asset.get("livePhotoVideoId"):
+        motion = await _path_of(user_id, asset["livePhotoVideoId"])
+        if motion:
+            paths.append(motion)
+    return asset, [p for p in paths if p]
+
+
+# What is in Immich's trash, as NAS Assistant knows it: config["trash"][user id][asset id] =
+# {"paths": files it hides, "deleted": when, "links": favorites and collections to put back,
+#  "purged": deleted for good, Immich is removing the files}.
+
+def _records(config: dict, user_id: str) -> dict:
+    return config.setdefault("trash", {}).setdefault(user_id, {})
+
+
+def _apply_hidden(user_id: str, records: dict) -> None:
+    storage.HIDDEN[user_id] = {p for r in records.values() for p in r.get("paths", [])}
+    media.forget(user_id)
+
+
+def load_hidden() -> None:
+    """At startup: photos in Immich's trash stay hidden, even before Immich answers."""
+    config = _load()
+    for user_id, records in (config.get("trash") or {}).items():
+        _apply_hidden(user_id, records)
+
+
+async def trash(user: User, path: str) -> Tuple[str, List[str]]:
+    """Put a file of the user's Immich folder in Immich's trash. Returns the item id for
+    Recently deleted and the files that left the folder (both of a Live Photo)."""
+    rel = _inside(path)
+    if not rel:
+        raise HTTPException(403, "The Immich folder itself can't be deleted")
+    full = storage.resolve(user, "personal", path)
+    if not full.exists():
+        raise HTTPException(404, "Not found")
+    if full.is_dir():
+        raise HTTPException(409, "In the Immich folder you can delete photos and videos, not folders")
+    asset, paths = await _pair(user.id, await _find(user.id, rel))
+    await _mine(user.id, "DELETE", "/assets", {"ids": [asset["id"]], "force": False})
+    async with _lock:
+        config = _load()
+        _records(config, user.id)[asset["id"]] = {"paths": paths, "deleted": int(time.time())}
+        _save(config)
+    _apply_hidden(user.id, _records(config, user.id))
+    return TRASH_PREFIX + asset["id"], paths
+
+
+async def keep_links(user: User, item_id: str, links: dict) -> None:
+    if not any(links.values()):
+        return
+    async with _lock:
+        config = _load()
+        record = _records(config, user.id).get(item_id[len(TRASH_PREFIX):])
+        if record is not None:
+            record["links"] = links
+            _save(config)
+
+
+def _asset_id(item_id: str) -> str:
+    asset_id = item_id[len(TRASH_PREFIX):] if item_id.startswith(TRASH_PREFIX) else ""
+    if not _UUID.match(asset_id):
+        raise HTTPException(404, "Not found")
+    return asset_id
+
+
+async def restore(user: User, item_id: str) -> dict:
+    """Out of Immich's trash, back in the Immich folder (and in the Immich app)."""
+    asset_id = _asset_id(item_id)
+    await _mine(user.id, "POST", "/trash/restore/assets", {"ids": [asset_id]})
+    async with _lock:
+        config = _load()
+        record = _records(config, user.id).pop(asset_id, None) or {}
+        _save(config)
+    _apply_hidden(user.id, _records(config, user.id))
+    path = (record.get("paths") or [""])[0] or await _path_of(user.id, asset_id)
+    return {"space": "personal", "path": path, "from": path, "links": record.get("links") or {}}
+
+
+async def delete_forever(user: User, item_id: str) -> None:
+    asset_id = _asset_id(item_id)
+    await _mine(user.id, "DELETE", "/assets", {"ids": [asset_id], "force": True})
+    await _mark_purged(user.id, [asset_id])
+
+
+async def empty_trash(user: User) -> None:
+    """Immich's trash too, if the user has one: "Empty trash" empties everything they see."""
+    if not can_delete(user.id):
+        return
+    await _mine(user.id, "POST", "/trash/empty", {})
+    config = _load()
+    await _mark_purged(user.id, list(_records(config, user.id)))
+
+
+async def _mark_purged(user_id: str, asset_ids: List[str]) -> None:
+    """Deleted for good: Immich removes the files in a moment, until then they stay hidden."""
+    async with _lock:
+        config = _load()
+        records = _records(config, user_id)
+        for asset_id in asset_ids:
+            records.setdefault(asset_id, {"paths": [], "deleted": int(time.time())})["purged"] = int(time.time())
+        _save(config)
+
+
+def trash_file(user: User, item_id: str) -> Path:
+    """The file of an item of Immich's trash, for its thumbnail."""
+    record = _records(_load(), user.id).get(_asset_id(item_id)) or {}
+    paths = record.get("paths") or []
+    if not paths:
+        raise HTTPException(404, "Not found")
+    return storage.resolve(user, "personal", paths[0])
+
+
+def trash_count(user_id: str) -> int:
+    return sum(1 for r in _records(_load(), user_id).values() if not r.get("purged"))
+
+
+def _when(stamp: Optional[str]) -> int:
+    try:
+        return int(datetime.fromisoformat((stamp or "").replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        return int(time.time())
+
+
+async def _trashed(user_id: str) -> List[dict]:
+    """Everything in the user's Immich trash (photos deleted here or in the app)."""
+    found, page = [], 1
+    while page <= 20:  # 20,000 items: plenty
+        result = await _mine(user_id, "POST", "/search/metadata",
+                             {"trashedAfter": "1970-01-01T00:00:00.000Z", "size": 1000, "page": page}) or {}
+        assets = result.get("assets") or {}
+        found += [a for a in assets.get("items") or [] if a.get("isTrashed")]
+        if not assets.get("nextPage"):
+            break
+        page += 1
+    return found
+
+
+async def _days() -> Optional[int]:
+    """After how many days Immich empties its trash by itself (None: it keeps it)."""
+    if time.monotonic() - _trash_days.get("at", -1e9) > 600:
+        settings = await _admin("GET", "/system-config") or {}
+        trash_settings = settings.get("trash") or {}
+        _trash_days["days"] = trash_settings.get("days") if trash_settings.get("enabled", True) else 0
+        _trash_days["at"] = time.monotonic()
+    return _trash_days.get("days") or None
+
+
+async def sync(user_id: str) -> List[dict]:
+    """Ask Immich what is in the user's trash and hide exactly that; returns it."""
+    trashed = await _trashed(user_id)
+    by_id = {a["id"]: a for a in trashed if a.get("id")}
+    motions = {a.get("livePhotoVideoId") for a in trashed if a.get("livePhotoVideoId")}
+    fresh: Dict[str, dict] = {}
+    for asset_id, asset in by_id.items():
+        if asset_id in motions and by_id.get(asset_id, {}).get("visibility") == "hidden":
+            continue  # the video of a Live Photo whose photo is in the trash too: one item
+        if not _space_path(user_id, asset.get("originalPath", "")):
+            continue
+        fresh[asset_id] = asset
+    known = dict(_records(_load(), user_id))
+    added = {}
+    for asset_id, asset in fresh.items():
+        if asset_id not in known:  # deleted in the Immich app
+            _, paths = await _pair(user_id, asset)
+            added[asset_id] = {"paths": paths, "deleted": _when(asset.get("updatedAt"))}
+    now = int(time.time())
+    dropped = set()
+    for asset_id, record in known.items():
+        if asset_id in fresh:
+            continue
+        files_left = any(_exists(user_id, p) for p in record.get("paths", []))
+        # Put back in the Immich app, or gone for good: shown again, or nothing left to hide.
+        if not record.get("purged") or not files_left or now - record["purged"] > 86400:
+            dropped.add(asset_id)
+    async with _lock:  # on top of what changed meanwhile (a photo deleted right now)
+        config = _load()
+        records = _records(config, user_id)
+        for asset_id, record in added.items():
+            records.setdefault(asset_id, record)
+        for asset_id in dropped:
+            if records.get(asset_id) == known.get(asset_id):
+                records.pop(asset_id, None)
+        _save(config)
+    _apply_hidden(user_id, records)
+    return [dict(fresh[a], _record=records[a]) for a in fresh if a in records and not records[a].get("purged")]
+
+
+def _exists(user_id: str, path: str) -> bool:
+    try:
+        return (storage.disk_roots()[0] / "users" / user_id / path).exists()
+    except Exception:
+        return False
+
+
+async def list_trash(user: User) -> List[dict]:
+    """Immich's trash as items of Recently deleted (the same fields as storage.list_trash)."""
+    if not can_delete(user.id):
+        return []
+    days = await _days()
+    items = []
+    for asset in await sync(user.id):
+        record = asset["_record"]
+        path = record["paths"][0] if record.get("paths") else _space_path(user.id, asset.get("originalPath", ""))
+        try:
+            stat = storage.resolve(user, "personal", path).stat()
+        except (HTTPException, OSError):
+            continue  # not on the disk (anymore)
+        name = path.rsplit("/", 1)[-1]
+        items.append({
+            "id": TRASH_PREFIX + asset["id"],
+            "name": name,
+            "space": "personal",
+            "path": path,
+            "deleted": record["deleted"],
+            "expires": record["deleted"] + days * 86400 if days else None,
+            "is_dir": False,
+            "size": stat.st_size + sum(_size(user, p) for p in record["paths"][1:]),
+            "kind": kind_of(name),
+            "v": stat.st_mtime_ns,
+            "immich": True,
+        })
+    return items
+
+
+def _size(user: User, path: str) -> int:
+    try:
+        return storage.resolve(user, "personal", path).stat().st_size
+    except (HTTPException, OSError):
+        return 0
+
+
+async def keep_in_step() -> None:
+    """Every few minutes: photos deleted or put back in the Immich app follow here too."""
+    while True:
+        await asyncio.sleep(SYNC_SECONDS)
+        for user_id, account in list((_load().get("users") or {}).items()):
+            if account.get("api_key") and disks.state() == "mounted":
+                try:
+                    await sync(user_id)
+                except Exception as err:  # Immich restarting: next round
+                    log.info("Immich trash of %s: %s", user_id, err)

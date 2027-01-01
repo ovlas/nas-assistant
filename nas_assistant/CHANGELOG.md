@@ -1,9 +1,13 @@
 # Changelog
 
-## 1.2.13
+## 1.2.14
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- One Delete for every file: the photos and videos of the Immich folder can be deleted like any other file (one at a time, in a selection mixed with other files, from the viewer or the clean-up). NAS Assistant asks Immich to put them in Immich's own trash, as if they had been deleted in the app, so Immich never loses track of them
+- Recently deleted shows Immich's trash too, with Restore, Delete forever and Empty trash; photos deleted in the Immich app show there as well, and the ones restored in the app show again in the folder. A Live Photo goes with its short video
+- A file of the Immich folder that Immich doesn't know is never deleted; the Immich folder itself and its folders can't be deleted. Accounts made before are linked once on the first delete (a new Immich password: the phone stays logged in)
+- Watch on the TV: each TV is listed once, with the player that really plays a photo or video on it (Google Cast, DLNA or AirPlay). The remote-control integrations (Samsung, LG webOS, Android TV Remote, Bravia, Philips…), which did nothing with a photo, and the players hidden in Home Assistant are left out; a Home Assistant that doesn't answer in time is reported instead of a server error
 - Phone backup from outside home, for houses with the Cloudflared add-on: NAS Assistant adds foto.<their domain> to their tunnel (or says what to add on Cloudflare's site), and the phone guide shows both addresses for the Immich app's automatic switch
 - Immich setup: a running Immich restarts with the new settings (it kept the old database password); only its log since that start is read
 - Phone backup: a "Search and faces" switch, to turn them on or off at any time (the full Immich comes in place of the light one when needed: photos, accounts and albums stay)

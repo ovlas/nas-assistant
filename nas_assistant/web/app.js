@@ -104,8 +104,9 @@ function useHomeAssistantIcon() {
 async function api(url, opts) {
   const res = await fetch(url, opts);
   if (!res.ok) {
-    const message = tError((await res.json().catch(() => ({}))).detail || res.statusText);
-    throw Object.assign(new Error(message), { status: res.status });
+    const detail = (await res.json().catch(() => ({}))).detail;
+    const message = tError(detail || res.statusText);
+    throw Object.assign(new Error(message), { status: res.status, detail });
   }
   return res.json();
 }
@@ -601,8 +602,9 @@ async function eachPicked(items, work) {
 async function trashChosen() {
   const seq = renderSeq;
   const space = state.space;
-  const ids = await eachPicked(pickedItems(), async (item) =>
-    (await api(`api/files?${qs({ space, path: item.path })}`, { method: "DELETE" })).id);
+  const items = pickedItems();
+  if (!(await immichLinkFor(space, items.map((i) => i.path)))) return;
+  const ids = await eachPicked(items, async (item) => (await deleteFile(space, item.path)).id);
   loadStatus();
   if (ids.length) {
     snack(t("pickTrashed", { n: ids.length }), t("undo"), async () => {
@@ -929,15 +931,60 @@ function fileRow(entry) {
   return row;
 }
 
+// One Delete for every file. The photos Immich keeps (the Immich folder) go to Immich's own
+// trash, through Immich, with the user's own Immich key; the others to NAS Assistant's.
+// Both show in Recently deleted. Accounts made before 1.2.14 have no key: it is made once.
+const LINK_NEEDED = "Link your Immich account to delete its photos from here";
+
+async function immichLinkFor(space, paths) {
+  if (space !== "personal") return true;
+  const folder = ((state.immich && state.immich.folder) || "Immich").toLowerCase();
+  if (!paths.some((p) => p.split("/")[0].toLowerCase() === folder)) return true;
+  let info = state.immich;
+  if (!info || info.can_delete === undefined) {
+    try { info = state.immich = await api("api/immich"); } catch { return true; }  // the server says
+  }
+  if (!info.active || info.can_delete) return true;
+  if (!confirm(t("immichLinkConfirm"))) return false;
+  try {
+    await post("api/immich/link", {});
+  } catch (err) {
+    alert(err.message);
+    return false;
+  }
+  state.immich = { ...info, can_delete: true };
+  return true;
+}
+
+async function deleteFile(space, path) {
+  const once = () => api(`api/files?${qs({ space, path })}`, { method: "DELETE" });
+  try {
+    return await once();
+  } catch (err) {
+    if (err.detail !== LINK_NEEDED) throw err;
+    if (state.immich) state.immich.can_delete = false;  // e.g. its key was deleted in Immich
+    if (!(await immichLinkFor(space, [path]))) throw err;
+    return once();
+  }
+}
+
 // Deleting is safe: items go to Recently deleted, and the snack bar offers Undo.
 async function removeItem(path) {
-  const { id } = await api(`api/files?${qs({ space: state.space, path })}`, { method: "DELETE" });
+  if (!(await immichLinkFor(state.space, [path]))) return false;
+  let id;
+  try {
+    ({ id } = await deleteFile(state.space, path));
+  } catch (err) {
+    alert(err.message);
+    return false;
+  }
   loadStatus();
   snack(t("movedToTrash", { name: path.split("/").pop() }), t("undo"), async () => {
     await post("api/trash/restore", { id });
     if ($("viewer").hidden) render();
     loadStatus();
   });
+  return true;
 }
 
 let snackTimer;
@@ -2292,10 +2339,11 @@ function cleanupSection(title, groups, kind) {
 // The picked files go to Recently deleted, all at once; Undo brings them all back.
 async function trashPicked() {
   const paths = [...cleanupState.picked];
+  if (!(await immichLinkFor(cleanupState.space, paths))) return;
   const ids = [];
   for (const path of paths) {
     try {
-      const { id } = await api(`api/files?${qs({ space: cleanupState.space, path })}`, { method: "DELETE" });
+      const { id } = await deleteFile(cleanupState.space, path);
       ids.push(id);
     } catch { /* already gone */ }
   }
@@ -2314,9 +2362,9 @@ async function trashPicked() {
 async function renderTrash() {
   setHeader(t("recentlyDeleted"), "");
   const seq = renderSeq;
-  let items, days;
+  let items, days, immichOk;
   try {
-    ({ items, days } = await api("api/trash"));
+    ({ items, days, immich_ok: immichOk } = await api("api/trash"));
   } catch (err) {
     return stale(seq) || showEmpty(t("trashLoadError"), err.message);
   }
@@ -2329,8 +2377,9 @@ async function renderTrash() {
     render();
     loadStatus();
   };
-  if (!items.length) return showEmpty(t("trashEmptyTitle"), t("trashEmptyText"));
   const list = $("files");
+  if (immichOk === false) list.append(el("p", "notice", t("trashImmichDown")));
+  if (!items.length) return showEmpty(t("trashEmptyTitle"), t("trashEmptyText"));
   for (const item of items) list.append(trashRow(item));
 }
 
@@ -2853,7 +2902,7 @@ $("v-delete").onclick = async () => {
     viewerChanged = true;
     return state.items.length ? showViewerItem() : closeViewer();
   }
-  await removeItem(item.path);
+  if (!(await removeItem(item.path))) return;
   state.items.splice(state.viewerIndex, 1);
   if (state.viewerIndex >= state.items.length) state.viewerIndex--;
   state.items.length ? showViewerItem() : closeViewer();
