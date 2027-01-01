@@ -1608,11 +1608,11 @@ function backupCard(info) {
   if (!ready) {
     body.append(el("p", "", t(info.state === "none" ? "backupHow" : "backupFix")));
     if (admin) {
-      const link = el("a", "btn primary", t("openConfig"));
-      link.href = `https://my.home-assistant.io/redirect/supervisor_addon/?addon=${encodeURIComponent(info.addon)}`;
-      link.target = "_blank";
-      link.rel = "noopener";
-      body.append(link);
+      // The Disks page lists every disk NAS Assistant sees, a new one first, with "Use for backups":
+      // no trip to the add-on's configuration.
+      const choose = el("button", "btn primary", t("backupChoose"));
+      choose.onclick = () => go("personal", "disks");
+      body.append(choose);
     } else {
       body.append(el("p", "card-sub", t("askAdmin")));
     }
@@ -2010,6 +2010,8 @@ function collectionsCard(list) {
 
 const ROLE_LABELS = { nas: "roleNas", backup: "roleBackup", storage: "roleStorage", system: "roleSystem", free: "roleFree" };
 
+let disksPoll;
+
 async function renderDisks() {
   setHeader(t("disksTitle"), t("disksSub"));
   const seq = renderSeq;
@@ -2022,6 +2024,21 @@ async function renderDisks() {
   if (stale(seq)) return;
   const page = $("disks");
   const taken = (role) => info.disks.some((d) => d.partitions.some((p) => p.role === role));
+  // No backup disk and nothing to choose yet: say what to do, and show the disk as soon as it is plugged in.
+  const choosable = (i) => i.disks.reduce((n, d) => n + d.partitions.filter((p) => p.id && (!p.role || p.role === "free")
+    && !p.service && !p.same_disk_as_nas).length, 0);
+  clearTimeout(disksPoll);
+  if (!taken("backup") && !choosable(info)) {
+    page.append(el("p", "notice", t("plugBackupDisk")));
+    const look = async () => {
+      if (state.view !== "disks" || stale(seq)) return;
+      try {
+        if (choosable(await api("api/disks/overview"))) return render();
+      } catch { /* try again */ }
+      disksPoll = setTimeout(look, 5000);
+    };
+    disksPoll = setTimeout(look, 5000);
+  }
   for (const disk of info.disks) page.append(diskCard(disk, info, { backup: taken("backup"), storage: taken("storage") }));
   for (const disk of info.away || []) page.append(awayCard(disk));
   const checkNow = el("button", "btn link subtle", t("healthCheckNow"));

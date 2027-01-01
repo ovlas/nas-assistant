@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.19
+## 1.2.20
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- Backup card without a backup disk: "Choose the backup disk" opens the Disks page instead of the add-on's configuration. There, with no disk to choose yet, a note says to plug one in, and the disk shows up by itself as soon as it is connected, with "Use for backups"
 - On phones the menu bar at the bottom has bigger buttons, further apart, and scrolls sideways: every page has its button (Collections, Recently deleted, Family videos and Disks too). The next button peeks out and the edge fades where there is more, and the page you are on is brought into view
 - Watch on the TV: started from the viewer, the TV follows it, like AirPlay: swipe to the next photo or video on the phone or the Mac and the TV shows it too, until Stop
 - While the TV plays, the sound comes only from the TV: the video on the page stays still and silent

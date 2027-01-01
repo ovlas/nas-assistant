@@ -195,8 +195,10 @@ Nothing is ever formatted automatically.
 
 ## Backup to a second disk
 
-Pick a free disk with **Use for backups** on the Disks page (or choose its partition in **Backup disk** in the
-Configuration tab, then save and restart). The Backup card on the Home page unlocks:
+Plug in a second disk and pick it with **Use for backups** on the Disks page: the Backup card on the Home page
+takes you there with **Choose the backup disk**, and a disk plugged in while the page is open shows up by itself.
+(Choosing its partition in **Backup disk** in the Configuration tab, then saving and restarting, works too.) The
+Backup card unlocks:
 
 - Every night at **Backup time** (default 03:00) the NAS disk is copied to the backup disk. Only what changed is copied.
   If Home Assistant was off at that time, the backup runs a few minutes after the add-on starts.
