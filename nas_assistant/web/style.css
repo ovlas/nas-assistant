@@ -444,14 +444,25 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
              padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line);
              background: var(--sidebar); backdrop-filter: saturate(180%) blur(20px); }
   .brand, .nav-group, .side-footer, .ha-pill, .collapse-row { display: none !important; }
-  nav#nav { flex-direction: row; justify-content: space-around; gap: 0; }
-  .nav-item { flex: 1; flex-direction: column; gap: 2px; padding: 4px 2px; font-size: 10px; font-weight: 500;
-              color: var(--muted); text-align: center; background: none !important; }
-  .nav-item i { width: 24px; height: 24px; color: inherit; }
+  /* Every page has its button, big enough for a finger: the bar scrolls sideways, and fades
+     at the edge where there is more to see. */
+  nav#nav { flex-direction: row; justify-content: flex-start; gap: 2px; overflow-x: auto; overscroll-behavior-x: contain;
+            scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  nav#nav::-webkit-scrollbar { display: none; }
+  nav#nav.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+                       mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  nav#nav.more-left { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+                      mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+  nav#nav.more-left.more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+                                 mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+  .nav-item { flex: 0 0 auto; min-width: 66px; flex-direction: column; gap: 4px; padding: 6px 6px; font-size: 12px;
+              font-weight: 500; color: var(--muted); text-align: center; background: none !important;
+              scroll-snap-align: start; white-space: nowrap; }
+  .nav-item i { width: 27px; height: 27px; color: inherit; }
   .nav-item.active { color: var(--accent); }
   .nav-item .l { display: none; }
   .nav-item .s { display: inline; }
-  main { padding: 14px 12px calc(90px + env(safe-area-inset-bottom)); }
+  main { padding: 14px 12px calc(100px + env(safe-area-inset-bottom)); }
   .titles h1 { font-size: 30px; }
   .btn span { display: none; }
   .btn { padding: 8px 10px; }
@@ -467,7 +478,6 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
   .layout-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px !important; }
   .cell .row-actions { opacity: 1; }
   .mosaic { grid-template-columns: repeat(4, 1fr); }
-  .nav-trash, .nav-disks, .nav-collections, .nav-family-videos { display: none !important; }
   .ha-fab:not([hidden]) { display: grid; place-items: center; position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 10px;
                           z-index: 25; width: 38px; height: 38px; border: 0; border-radius: 12px; color: #18bcf2;
                           background: var(--panel); backdrop-filter: blur(20px); box-shadow: var(--shadow); }
@@ -487,7 +497,7 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
 /* Watch on the TV: what is playing, and Stop */
 .tv-bar { bottom: 84px; }
 .tv-bar i { width: 20px; height: 20px; color: var(--accent-2); flex: none; }
-@media (max-width: 760px) { .tv-bar { bottom: calc(96px + env(safe-area-inset-bottom)); } }
+@media (max-width: 760px) { .tv-bar { bottom: calc(106px + env(safe-area-inset-bottom)); } }
 
 /* Disk health */
 .health { display: flex; align-items: center; gap: 7px; margin-top: 4px; font-size: 13px; color: var(--muted); }
@@ -517,7 +527,7 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
 .cleanup-bar { position: sticky; bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
                padding: 12px 16px; border-radius: 14px; background: var(--panel); backdrop-filter: blur(24px);
                box-shadow: 0 10px 40px rgba(0,0,0,.2); }
-@media (max-width: 760px) { .cleanup-bar { bottom: calc(80px + env(safe-area-inset-bottom)); } }
+@media (max-width: 760px) { .cleanup-bar { bottom: calc(90px + env(safe-area-inset-bottom)); } }
 
 /* --- Picking many items, to act on them together ----------------------- */
 .pick-mark { display: none; position: absolute; left: 8px; top: 8px; z-index: 1; width: 24px; height: 24px; border-radius: 50%;
@@ -544,7 +554,7 @@ body.picking .month-pick { display: inline; }
 .select-bar.busy { pointer-events: none; }
 .select-bar.busy .pick-actions, .select-bar.busy .pick-row:first-child { opacity: .5; }
 @media (max-width: 760px) {
-  .select-bar { bottom: calc(80px + env(safe-area-inset-bottom)); padding: 10px 12px; }
+  .select-bar { bottom: calc(90px + env(safe-area-inset-bottom)); padding: 10px 12px; }
   .select-bar .btn span { display: inline; }
   #select-btn span { display: inline; }
   .pick-actions { flex-wrap: nowrap; gap: 4px; }

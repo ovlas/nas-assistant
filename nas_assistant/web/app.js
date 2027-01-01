@@ -217,8 +217,27 @@ function go(space, view, path = "", kind = "all") {
   document.querySelectorAll(".nav-item").forEach((b) =>
     b.classList.toggle("active", b.dataset.space === (view === "collection" ? "personal" : isDisk(space) ? "disk" : space)
       && b.dataset.view === navView));
+  showActiveTab();
   render();
 }
+
+// On phones the menu is a bar at the bottom that scrolls sideways: the page you are on is
+// brought into view, and the edges fade where there are more buttons to see.
+const phoneLayout = matchMedia("(max-width: 760px)");
+
+function showActiveTab() {
+  const active = document.querySelector(".nav-item.active");
+  if (phoneLayout.matches && active) active.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+}
+
+function paintTabEdges() {
+  const nav = $("nav");
+  const scrollable = phoneLayout.matches && nav.scrollWidth > nav.clientWidth + 1;
+  nav.classList.toggle("more-left", scrollable && nav.scrollLeft > 2);
+  nav.classList.toggle("more-right", scrollable && nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 2);
+}
+$("nav").addEventListener("scroll", paintTabEdges, { passive: true });
+window.addEventListener("resize", paintTabEdges);
 
 function setHeader(title, subtitle) {
   $("title").textContent = title;
@@ -1141,6 +1160,7 @@ function paintPhoneNav() {
   document.querySelectorAll(".nav-phone").forEach((node) => { node.hidden = !show; });
   const admin = !!(state.user && state.user.is_admin);
   document.querySelectorAll(".nav-system").forEach((node) => { node.hidden = !admin && !show; });
+  paintTabEdges();
 }
 
 async function renderPhone() {
@@ -3903,6 +3923,7 @@ api("api/me")
     state.user = u;
     document.querySelectorAll(".nav-admin").forEach((node) => { node.hidden = !u.is_admin; });
     paintPhoneNav();
+    paintTabEdges();
     const avatar = avatarEl("avatar", u.display_name);
     $("user").append(avatar, el("span", "", u.display_name));
   })

@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.18
+## 1.2.19
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- On phones the menu bar at the bottom has bigger buttons, further apart, and scrolls sideways: every page has its button (Collections, Recently deleted, Family videos and Disks too). The next button peeks out and the edge fades where there is more, and the page you are on is brought into view
 - Watch on the TV: started from the viewer, the TV follows it, like AirPlay: swipe to the next photo or video on the phone or the Mac and the TV shows it too, until Stop
 - While the TV plays, the sound comes only from the TV: the video on the page stays still and silent
 - Videos filmed with the iPhone held upright show upright on the TV (Chromecast ignored the note to turn them): the TV shows the first frame at once, then an upright copy, made once and kept
