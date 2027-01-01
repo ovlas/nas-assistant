@@ -222,6 +222,8 @@ class FakeHome:
             if not person:
                 raise immich.ImmichError(400, "Not found or no person.read access")
             if method in ("PATCH", "PUT"):
+                if "featureFaceAssetId" in body and body["featureFaceAssetId"] not in person["assets"]:
+                    raise immich.ImmichError(400, "Asset is not a face of this person")
                 person.update(body)
                 return {k: v for k, v in person.items() if k != "assets"}
         # As a user, with their own key: only their own photos (the administrator can't).
@@ -1138,3 +1140,22 @@ def test_photos_in_immichs_trash_never_come_back_in_results(client, home, alice)
     assert paths == ["Immich/2026/07/IMG_0101.HEIC"]
     found = client.get("/api/immich/search", params={"q": "spiaggia"}, headers=alice).json()
     assert [i["path"] for i in found["items"]] == ["Immich/2026/08/IMG_0103.HEIC"]
+
+
+def test_the_face_of_a_person_can_come_from_a_sharper_photo(client, home, alice):
+    set_up(home)
+    activate(client)
+    mum1, mum2, beach = _faces(home)
+    person = "aaaaaaaa-0000-0000-0000-000000000001"
+    r = client.post(f"/api/immich/people/{person}/face", data={"path": "Immich/2026/08/IMG_0102.HEIC"}, headers=alice)
+    assert r.status_code == 200, r.text
+    assert home.faces[0]["featureFaceAssetId"] == mum2["id"]
+    # A photo she isn't in, or a file Immich doesn't know: said so, nothing changes
+    r = client.post(f"/api/immich/people/{person}/face", data={"path": "Immich/2026/08/IMG_0103.HEIC"}, headers=alice)
+    assert r.status_code == 400 and r.json()["detail"] == immich.FACE_NOT_IN_PHOTO
+    r = client.post(f"/api/immich/people/{person}/face", data={"path": "Immich/2026/08/none.HEIC"}, headers=alice)
+    assert r.status_code == 404
+    assert home.faces[0]["featureFaceAssetId"] == mum2["id"]
+    assert client.post(f"/api/immich/people/{person}/face", data={"path": "../x.jpg"}, headers=alice).status_code in (400, 404)
+    assert client.post("/api/immich/people/not-an-id/face", data={"path": "Immich/2026/08/IMG_0102.HEIC"},
+                       headers=alice).status_code == 400

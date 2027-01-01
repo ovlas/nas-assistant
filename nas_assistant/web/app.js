@@ -272,6 +272,7 @@ const stale = (seq) => seq !== renderSeq;
 function render() {
   renderSeq++;
   stopPicking();
+  if (!state.find || state.find.type !== "person") { document.body.classList.remove("face-picking"); facePick.find = null; }
   // No NAS disk yet: the Disks page still works, every other page is the setup screen.
   if (lastDiskState && lastDiskState !== "mounted") {
     showSetup(state.view !== "disks", lastDiskState);
@@ -419,6 +420,7 @@ async function discoverBar(seq) {
   try { info = await api("api/immich/discover"); } catch { return; }
   if (stale(seq) || !info.active) return;
   const bar = el("div", "discover");
+  const line = el("div", "discover-row");
   const form = el("form", "find-form");
   const input = el("input", "find-input");
   Object.assign(input, { type: "search", enterKeyHint: "search", autocomplete: "off",
@@ -432,7 +434,8 @@ async function discoverBar(seq) {
     state.find = { type: "search", q };
     render();
   };
-  bar.append(form);
+  line.append(form);
+  bar.append(line);
   if (!info.search) bar.append(el("p", "find-note", t("findOff")));
   if (info.link_needed) {
     const note = el("div", "people-link");
@@ -447,11 +450,38 @@ async function discoverBar(seq) {
     note.append(iconEl("person"), el("span", "", t("peopleLink")), link);
     bar.append(note);
   } else if (info.people && info.people.length) {
-    const row = el("div", "people-row");
-    for (const person of info.people) row.append(personChip(person));
-    bar.append(el("h2", "section-title", t("people")), row);
+    // The photos stay first: the faces are one tap away, on a page of their own, from a
+    // button in the row of filters (All, Favorites, People).
+    const people = el("button", "chip people-button");
+    const stack = el("span", "face-stack");
+    for (const person of info.people.slice(0, 3)) {
+      const mini = el("span", "mini-face");
+      const img = el("img");
+      img.alt = "";
+      img.src = faceUrl(person.id);
+      mini.append(img);
+      stack.append(mini);
+    }
+    people.append(stack, el("span", "", t("people")), el("span", "people-count", String(info.people.length)));
+    people.onclick = () => { state.find = { type: "people" }; render(); };
+    $("chips").append(people);
   }
   $("gallery").prepend(bar);
+}
+
+const faceUrl = (id) => `api/immich/people/${id}/thumb${faceVersions[id] ? `?v=${faceVersions[id]}` : ""}`;
+
+// The People page: every face Immich found, to open someone's photos.
+async function renderPeople(seq) {
+  let info;
+  try { info = await api("api/immich/discover"); } catch (err) { return stale(seq) || showEmpty(t("findError"), err.message); }
+  if (stale(seq)) return;
+  const people = info.people || [];
+  setHeader(t("people"), t("peopleCount", { n: people.length }));
+  if (!people.length) return showEmpty(t("findNothingTitle"), t("peopleNone"));
+  const grid = el("div", "people-grid");
+  for (const person of people) grid.append(personChip(person));
+  $("gallery").append(grid);
 }
 
 // A question with two answers of its own ("Yes, merge them" / "No, someone else"): true, false,
@@ -536,6 +566,35 @@ async function mergePicker(find) {
   dialog.showModal();
 }
 
+// People whose face was just chosen again: their circle is fetched anew, not from the cache.
+const faceVersions = {};
+
+// Pick, among a person's photos, the one their face circle comes from (a sharp one).
+function startFacePick(find, chip) {
+  const on = !document.body.classList.contains("face-picking");
+  document.body.classList.toggle("face-picking", on);
+  chip.classList.toggle("active", on);
+  if (on) snack(t("personFacePickHint"));
+  facePick.find = on ? find : null;
+}
+
+const facePick = { find: null };
+
+async function useAsFace(item) {
+  const find = facePick.find;
+  document.body.classList.remove("face-picking");
+  facePick.find = null;
+  try {
+    await withPeopleLink(() => post(`api/immich/people/${find.id}/face`, { path: item.path }));
+  } catch (err) {
+    render();
+    return alert(err.message);
+  }
+  faceVersions[find.id] = Date.now();
+  snack(t("personFaceDone", { name: find.name || t("personUnnamed") }));
+  render();
+}
+
 function personChip(person) {
   const chip = el("button", "person");
   const face = el("span", "person-face");
@@ -543,12 +602,13 @@ function personChip(person) {
   img.loading = "lazy";
   img.alt = "";
   fadeIn(img);
-  img.src = `api/immich/people/${person.id}/thumb`;
+  img.src = faceUrl(person.id);
   face.append(img);
   chip.append(face, el("span", person.name ? "person-name" : "person-name unnamed", person.name || t("personAddName")));
   chip.title = person.name || t("personUnnamed");
   chip.onclick = () => {
-    state.find = { type: "person", id: person.id, name: person.name };
+    const from = state.find && state.find.type === "people" ? "people" : null;
+    state.find = { type: "person", id: person.id, name: person.name, from };
     render();
   };
   return chip;
@@ -557,14 +617,19 @@ function personChip(person) {
 async function renderFound() {
   const find = state.find;
   const seq = renderSeq;
+  const chips = $("chips");
+  // Back to all photos (or to the People page, for someone opened from there).
+  const back = el("button", "chip active");
+  const toPeople = find.type === "person" && find.from === "people";
+  back.append(iconEl(toPeople ? "back" : "close"), el("span", "", t(toPeople ? "people" : "findClear")));
+  back.onclick = () => { state.find = toPeople ? { type: "people" } : null; render(); };
+  chips.append(back);
+  if (find.type === "people") {
+    setHeader(t("people"), t("findSearching"));
+    return renderPeople(seq);
+  }
   const title = find.type === "search" ? `“${find.q}”` : find.name || t("personUnnamed");
   setHeader(title, t("findSearching"));
-  // Back to all photos; for a person, also name them or hide them.
-  const chips = $("chips");
-  const back = el("button", "chip active");
-  back.append(iconEl("close"), el("span", "", t("findClear")));
-  back.onclick = () => { state.find = null; render(); };
-  chips.append(back);
   if (find.type === "person") {
     const rename = el("button", "chip");
     rename.append(iconEl("rename"), el("span", "", t("personRename")));
@@ -595,6 +660,9 @@ async function renderFound() {
     const merge = el("button", "chip");
     merge.append(iconEl("merge"), el("span", "", t("personMerge")));
     merge.onclick = () => mergePicker(find);
+    const face = el("button", "chip face-chip");
+    face.append(iconEl("photos"), el("span", "", t("personFace")));
+    face.onclick = () => startFacePick(find, face);
     const hide = el("button", "chip");
     hide.append(iconEl("hide"), el("span", "", t("personHide")));
     hide.onclick = async () => {
@@ -603,7 +671,7 @@ async function renderFound() {
       state.find = null;
       render();
     };
-    chips.append(rename, merge, hide);
+    chips.append(rename, merge, face, hide);
   }
   let data;
   try {
@@ -650,7 +718,7 @@ function tile(item, index) {
     heart.append(iconEl("heartFill"));
     node.append(heart);
   }
-  pickable(node, item.path, () => openViewer(index));
+  pickable(node, item.path, () => (facePick.find ? useAsFace(item) : openViewer(index)));
   return node;
 }
 

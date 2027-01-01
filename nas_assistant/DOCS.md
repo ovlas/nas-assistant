@@ -270,14 +270,16 @@ first delete links the account once: it makes a new Immich password (the phone s
 
 **People and search, in Photos.** With search and faces on, Immich reads every photo of the Immich folder, and
 **Photos** shows what it found: a search field ("beach", "Christmas tree", "dog on the sofa": what the photo
-shows, or a file name, also outside the Immich folder) and a row of the people in your photos. Tap a face for
-their photos; name a person or hide them (their photos stay). It's the same as in the Immich app, without opening
+shows, or a file name, also outside the Immich folder) and, in the row of filters, **People**: the faces Immich
+found, on a page of their own, so the photos stay first. Tap a face for their photos; name a person or hide them (their photos stay). It's the same as in the Immich app, without opening
 it, and each person sees only their own photos and people. Accounts linked before 1.2.30 link once more to show
 people (it makes a new Immich password, as above); search works right away.
 Two faces that are the same person become one: on a person, **Merge with…** and pick the other faces; or give
 a face a name someone already has, and NAS Assistant asks whether it is the same person (**Yes, merge them** /
 **No, someone else**). All the photos stay, in Immich too. Accounts linked before merging was possible link once
 more the first time.
+A blurry face in the circle: on the person, **Choose the face photo**, then tap one of their photos where the
+face is sharp.
 
 **How it works.** Everything Immich keeps is in the hidden `.immich` folder at the top of the NAS disk, and only
 that folder is given to Immich (its `localdisks` option): the rest of the disk stays out of its sight. Immich's

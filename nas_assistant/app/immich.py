@@ -1410,6 +1410,36 @@ async def update_person(user: User, person_id: str, name: Optional[str] = None,
     return _person(found or {"id": person_id, **body})
 
 
+FACE_NOT_IN_PHOTO = "This person's face isn't in that photo"
+
+
+async def set_face(user: User, person_id: str, path: str) -> dict:
+    """The photo a person's face is taken from, for the circle in the row: a sharp one, picked
+    among their photos, instead of the blurry one Immich chose."""
+    _check_id(person_id)
+    rel = _inside(path)
+    try:
+        asset = await _find(user.id, rel)
+    except HTTPException as err:
+        if err.status_code == 409:
+            raise HTTPException(404, FACE_NOT_IN_PHOTO)
+        raise
+    body = {"featureFaceAssetId": asset["id"]}
+    where = f"/people/{person_id}"
+    try:
+        try:
+            found = await _as_user(user.id, "PATCH", where, body)  # Immich 4
+        except HTTPException as err:
+            if err.status_code != 404:
+                raise
+            found = await _as_user(user.id, "PUT", where, body)  # Immich before 4
+    except HTTPException as err:
+        if err.status_code == 404:  # Immich: that photo has no face of this person
+            raise HTTPException(400, FACE_NOT_IN_PHOTO)
+        raise
+    return _person(found or {"id": person_id})
+
+
 def _same_name(a: str, b: str) -> bool:
     return " ".join((a or "").split()).casefold() == " ".join((b or "").split()).casefold() != ""
 

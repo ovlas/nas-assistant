@@ -297,6 +297,12 @@ async def immich_person_thumb(person_id: str, user: User = Depends(current_user)
     return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
 
 
+@app.post("/api/immich/people/{person_id}/face")
+async def immich_person_face(person_id: str, path: str = Form(...), user: User = Depends(current_user)):
+    """Take this person's face from this photo (one of theirs, where it is sharp)."""
+    return await immich.set_face(user, person_id, path)
+
+
 @app.post("/api/immich/people/{person_id}")
 async def immich_person_update(person_id: str, name: Optional[str] = Form(None), hidden: Optional[str] = Form(None),
                                user: User = Depends(current_user)):

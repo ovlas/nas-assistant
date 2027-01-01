@@ -1,9 +1,11 @@
 # Changelog
 
-## 1.2.34
+## 1.2.35
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- Photos first: the big row of faces leaves the top of Photos. **People** is a small button in the row of filters (All, Favorites, People), with three little faces and how many; it opens a page of its own with every face, and from a person **People** goes back there
+- A sharper face for a person: on a person, **Choose the face photo**, then tap one of their photos where the face is sharp; the circle comes from that photo from then on (in Immich too)
 - People in Photos: two faces of the same person become one. On a person, **Merge with…** shows the other faces to pick; and giving a face a name someone already has ("Selene" when there is a Selene) asks right away "Selene is already there: is it the same person?", **Yes, merge them** or **No, someone else**. In Immich too; all the photos stay. Accounts linked before this version link once more the first time (one confirm)
 - People and search in Photos, from Immich's machine learning, without opening the Immich app: a search field finds photos by what they show ("spiaggia", "Natale", "cane") and files by name, and a row of faces shows the people Immich found: tap one for their photos, give them a name, or hide them. Results are the gallery's own photos (viewer, TV, favorites and deleting work as usual). Each person sees only their own people and photos: everything goes with their own Immich key, never the administrator's. Keys made before can't see people: linking once more makes a new key (the old one is deleted in Immich); search works right away. With search and faces off, one line says so
 - Network drive: the Mac connected but showed "Connection failed": the list of shared folders it asks for first comes from Samba's helper programs, which the add-on's AppArmor profile didn't let run. Now allowed; the server also runs in a session of its own, and each person sees the shared folders listed (their own, Family, and the names of the others, which stay closed)
