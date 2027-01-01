@@ -63,6 +63,8 @@ profile nas_assistant flags=(attach_disconnected,mediate_deleted) {
   /{,usr/}{bin,sbin}/** ix,
   /usr/local/bin/** ix,
   /usr/libexec/** ix,
+  # Samba's RPC helpers (the share list a Mac asks for first), where Alpine keeps them
+  /usr/lib/samba/{samba-dcerpcd,rpcd_*} ix,
   /{,usr/,usr/local/}lib/** mr,
 
   # --- Files: read the system, write only in its own places --------------------------------

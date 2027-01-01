@@ -260,7 +260,6 @@ def config_text(users: Dict[str, dict], root: Path, xattrs: bool) -> str:
         "  idmap config * : range = 3000-7999",
         "  map to guest = never",
         "  restrict anonymous = 2",
-        "  access based share enum = yes",
         f"  hosts allow = {LOCAL_NETWORKS}",
         "  load printers = no",
         "  printing = bsd",
@@ -429,11 +428,13 @@ async def _serve() -> None:
         _blocked = False
         try:
             conf = _write_config()
-            # smbd makes its own session (so never --no-process-group): it signals its whole
-            # process group when it stops, and that must never reach NAS Assistant itself.
+            # In a session of its own: smbd and its helpers signal their whole process group
+            # when they stop, and that must never reach NAS Assistant itself. Input closed: on a
+            # socket smbd would serve that one connection and quit.
             _process = await asyncio.create_subprocess_exec(
-                "smbd", "--foreground", "--debug-stdout", "-s", str(conf),
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+                "smbd", "--foreground", "--no-process-group", "--debug-stdout", "-s", str(conf),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT, start_new_session=True)
         except OSError as err:
             log.warning("Network drive not started: %s", err)
             return

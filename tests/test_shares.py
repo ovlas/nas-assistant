@@ -89,7 +89,7 @@ def test_each_person_sees_only_their_space_and_family(fresh):
     assert "[Bob]\n" in text and "valid users = bob.rossi\n" in text
     family = text.split("[Family]")[1]
     assert "valid users = alice bob.rossi" in family and f"path = {NAS}/family" in family
-    assert "map to guest = never" in text and "access based share enum = yes" in text
+    assert "map to guest = never" in text
     assert "hosts allow = 127.0.0.1 10.0.0.0/8" in text
     assert f"recycle:repository = {NAS}/.trash/.network/%U/personal" in text
     assert "fruit:metadata = stream" in text and "streams_xattr" in text
@@ -189,9 +189,10 @@ def test_a_real_computer_reads_writes_and_deletes(fresh, monkeypatch, tmp_path):
     alice = shares.new_password(ALICE)
     bob = shares.new_password(BOB)
     conf = shares._write_config()
-    # As in the add-on: smbd makes its own session (it signals its process group when it stops).
-    server = subprocess.Popen(["smbd", "--foreground", "--debug-stdout", "-s", str(conf)],
-                              stdout=open(tmp_path / "smbd.log", "w"), stderr=subprocess.STDOUT)
+    # As in the add-on: its own session, input closed.
+    server = subprocess.Popen(["smbd", "--foreground", "--no-process-group", "--debug-stdout", "-s", str(conf)],
+                              stdin=subprocess.DEVNULL, stdout=open(tmp_path / "smbd.log", "w"),
+                              stderr=subprocess.STDOUT, start_new_session=True)
     try:
         for _ in range(50):
             with socket.socket() as s:
@@ -206,6 +207,10 @@ def test_a_real_computer_reads_writes_and_deletes(fresh, monkeypatch, tmp_path):
                                    f"{who['login']}%{who['password']}", "-c", commands],
                                   capture_output=True, text=True, cwd=tmp_path, timeout=30)
 
+        # The Mac first lists the shares (through Samba's RPC helper): one's own space and Family
+        listing = subprocess.run(["smbclient", "-L", "127.0.0.1", "-p", str(port), "-m", "SMB3", "-U",
+                                  f"{alice['login']}%{alice['password']}"], capture_output=True, text=True, timeout=30)
+        assert listing.returncode == 0 and "Alice" in listing.stdout and "Family" in listing.stdout, listing.stdout
         out = smb("Alice", alice, "put hello.txt; mkdir Lavoro; ls")
         assert out.returncode == 0, out.stdout + out.stderr
         assert (NAS / "users/alice1/hello.txt").read_text() == "ciao dal Mac"
