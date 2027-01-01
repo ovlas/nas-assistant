@@ -1,10 +1,10 @@
 # Changelog
 
-## 1.2.26
+## 1.2.27
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
-- On the phone the profile at the top of Home is one slim row (photo, name, free space on the disk) instead of a big card, so Photos and the rest show up at once. On a computer it stays as it was
+- On the phone the big profile card at the top of Home is gone: the round photo and the name sit at the top left, with the free space under the name and a small ring that shows how full the disk is, like the battery widget of an iPhone (orange from 85%, red from 95%). Photos and the rest show up at once. The Home Assistant button moves to the top right, in the same row. On a computer Home stays as it was
 - New icon: the house is in Home Assistant blue (#18BCF2, as Home Assistant and Music Assistant use, it was a duller blue) and has the same outline as Music Assistant's. The disk lies flat in the lower part of the house, as Music Assistant's letters do, so the house reads wide and low like the rest of the family
 - With Immich on, the "iPhone and devices" card (the NAS Assistant app and the iOS Shortcut) leaves the home page: it is at the bottom of Phone backup, under "Other ways, without Immich", with the devices paired that way
 - iPhone, inside the Home Assistant app: no more empty space above the first card and below the menu bar, and the Home Assistant button no longer covers the corner of the first card (the room for the notch and the home bar was kept twice: Home Assistant already keeps it)

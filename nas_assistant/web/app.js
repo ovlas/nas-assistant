@@ -1695,12 +1695,34 @@ function profileCard(usage) {
   if (usage) {
     const bar = el("div", "bar");
     const fill = el("div", "bar-fill");
-    fill.style.width = `${(usage.used / usage.total) * 100}%`;
+    fill.style.width = `${fullness(usage) * 100}%`;
     bar.append(fill);
     info.append(bar, el("div", "card-sub", t("diskFree", { free: formatSize(usage.free), total: formatSize(usage.total) })));
   }
   node.append(cloud, info);
+  if (usage) node.append(diskRing(usage));
   return node;
+}
+
+// How full the disk is, from 0 to 1, as df counts it (the blocks kept for the system are not space you can fill).
+function fullness(usage) {
+  const room = usage.used + usage.free;
+  return room > 0 ? Math.min(1, Math.max(0, usage.used / room)) : 0;
+}
+
+// How full the disk is, as a ring like the battery widget of an iPhone (shown on phones, next to the name).
+function diskRing(usage) {
+  const used = fullness(usage);
+  const ring = el("div", "disk-ring" + (used >= 0.95 ? " full" : used >= 0.85 ? " warn" : ""));
+  const around = 2 * Math.PI * 19;
+  const arc = Math.max(used, 0.015) * around;  // a dot even on an empty disk
+  ring.innerHTML = `<svg viewBox="0 0 44 44" aria-hidden="true"><circle class="track" cx="22" cy="22" r="19"/>`
+    + `<circle class="arc" cx="22" cy="22" r="19" stroke-dasharray="${arc.toFixed(1)} ${around.toFixed(1)}" transform="rotate(-90 22 22)"/></svg>`
+    + icon("disk");
+  ring.setAttribute("role", "img");
+  ring.title = t("diskFree", { free: formatSize(usage.free), total: formatSize(usage.total) });
+  ring.setAttribute("aria-label", ring.title);
+  return ring;
 }
 
 // Open a photo or video in the gallery viewer, or any other file in a new tab.
@@ -3723,7 +3745,7 @@ async function loadStatus() {
       return false;
     }
     $("disk-label").textContent = t("diskFree", { free: formatSize(usage.free), total: formatSize(usage.total) });
-    $("disk-bar").style.width = `${(usage.used / usage.total) * 100}%`;
+    $("disk-bar").style.width = `${fullness(usage) * 100}%`;
     return true;
   } catch {
     return false;
