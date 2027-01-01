@@ -297,6 +297,66 @@ def verify(count: int = CHECK_FILES, rng: Optional[random.Random] = None) -> dic
     return result
 
 
+# --- Previous versions of a file: what the nightly backup kept ----------------------------------
+
+def _backup_rel(full: Path) -> Optional[str]:
+    """Where a file of the NAS is in the backup (its path in current/ and in each versions/<date>/)."""
+    for prefix, root in sorted(_sources(), key=lambda s: -len(str(s[1]))):
+        root = Path(root)
+        if full == root or root in full.parents:
+            rel = str(full.relative_to(root))
+            return f"{prefix}/{rel}" if prefix else rel
+    return None
+
+
+def versions(full: Path) -> list:
+    """The earlier copies of a file the backup keeps, newest first: each one as the file was when
+    a backup replaced it (kept `backup_keep_days` days), and tonight's copy if the file changed since."""
+    if STATE != "mounted":
+        raise HTTPException(503, "Backup disk not available")
+    rel = _backup_rel(full)
+    if not rel or _excluded(rel):
+        return []
+    found = []
+    try:
+        now = full.stat()
+        current = (now.st_size, now.st_mtime)
+    except OSError:
+        current = None
+    candidates = [("current", CURRENT / rel)]
+    if VERSIONS.is_dir():
+        candidates += [(v.name, v / rel) for v in VERSIONS.iterdir() if v.is_dir()]
+    for version_id, copy in candidates:
+        try:
+            st = copy.stat()
+        except OSError:
+            continue
+        if not copy.is_file() or (current and st.st_size == current[0] and abs(st.st_mtime - current[1]) <= 2):
+            continue  # the same as the file now
+        found.append({"id": version_id, "modified": int(st.st_mtime), "size": st.st_size})
+    found.sort(key=lambda v: -v["modified"])
+    seen, result = set(), []
+    for v in found:  # the same old copy kept twice counts once
+        key = (v["modified"], v["size"])
+        if key not in seen:
+            seen.add(key)
+            result.append(v)
+    return result
+
+
+def version_file(full: Path, version_id: str) -> Path:
+    if STATE != "mounted":
+        raise HTTPException(503, "Backup disk not available")
+    rel = _backup_rel(full)
+    if not rel or "/" in version_id or version_id in ("", ".", ".."):
+        raise HTTPException(404, "Version not found")
+    base = CURRENT if version_id == "current" else VERSIONS / version_id
+    copy = (base / rel).resolve()
+    if not copy.is_file() or FOLDER.resolve() not in copy.parents:
+        raise HTTPException(404, "Version not found")
+    return copy
+
+
 def status() -> dict:
     data = _load()
     info = {

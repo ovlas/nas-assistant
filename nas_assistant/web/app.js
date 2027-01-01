@@ -421,7 +421,19 @@ const PEOPLE_LINK_NEEDED = "Link your Immich account again to see the people in 
 async function discoverBar(seq) {
   let info;
   try { info = await api("api/immich/discover"); } catch { return; }
-  if (stale(seq) || !info.active) return;
+  if (stale(seq)) return;
+  if (!info.active) {
+    // Immich is installed but not for this person yet: faces and search come with it.
+    if (!info.can_activate) return;
+    const offer = el("div", "discover people-offer");
+    const text = el("div", "people-offer-text");
+    text.append(el("strong", "", t("facesOfferTitle")), el("span", "card-sub wrap", t("facesOfferText")));
+    const go2 = el("button", "btn primary small", t("facesOfferButton"));
+    go2.onclick = () => go("personal", "phone");
+    offer.append(iconEl("search"), text, go2);
+    $("gallery").prepend(offer);
+    return;
+  }
   const bar = el("div", "discover");
   const line = el("div", "discover-row");
   const form = el("form", "find-form");
@@ -3388,11 +3400,64 @@ function openMenu(entry, rect) {
   item("move", t("moveTo"), () => openMoveDialog(entry));
   item("download", t(entry.is_dir ? "downloadZip" : "download"), () => downloadItem(entry.path));
   item("link", t("linkShort"), () => shareEntry(entry));
+  if (!entry.is_dir) item("restore", t("versionsShort"), () => showVersions(entry));
   item("trash", t("moveToTrash"), async () => {
     await removeItem(entry.path);
     render();
   }, true);
   placeMenu(menu, rect);
+}
+
+// Earlier versions of a file, from the nightly backup: like Time Machine.
+async function showVersions(entry) {
+  const space = entry.space || state.space;
+  const dialog = $("collection-dialog");
+  const close = el("button", "btn", t("close"));
+  close.onclick = () => dialog.close();
+  const actions = el("div", "dialog-actions");
+  actions.append(close);
+  dialog.replaceChildren(el("h2", "", t("versionsTitle", { name: entry.name })), el("p", "muted", "…"), actions);
+  dialog.showModal();
+  let info;
+  try { info = await api(`api/versions?${qs({ space, path: entry.path })}`); }
+  catch (err) { return dialog.replaceChildren(el("h2", "", t("versionsShort")), el("p", "notice", err.message), actions); }
+  const body = [];
+  if (!info.backup) body.push(el("p", "card-sub wrap", t("versionsNoBackup")));
+  else if (!info.versions.length) body.push(el("p", "card-sub wrap", t("versionsNone", { n: info.keep_days })));
+  else {
+    body.push(el("p", "card-sub wrap", t("versionsIntro", { n: info.keep_days })));
+    const list = el("div", "version-list");
+    for (const v of info.versions) {
+      const row = el("div", "version-row");
+      const when = new Date(v.modified * 1000);
+      const text = el("div", "home-text");
+      text.append(el("div", "home-name", `${dayFmt.format(when)}, ${timeFmt.format(when)}`), el("div", "card-sub", formatSize(v.size)));
+      const buttons = el("div", "version-buttons");
+      const restore = (mode) => async () => {
+        if (mode === "replace" && !confirm(t("versionsReplaceConfirm", { name: entry.name }))) return;
+        try {
+          const done = await post("api/versions/restore", { space, path: entry.path, id: v.id, mode });
+          dialog.close();
+          snack(t(mode === "replace" ? "versionsReplaced" : "versionsCopied", { name: done.name }));
+          render();
+        } catch (err) { alert(err.message); }
+      };
+      if (!info.kept_by_immich) {
+        const back = el("button", "btn primary small", t("versionsRestore"));
+        back.onclick = restore("replace");
+        const copy = el("button", "btn small", t("versionsCopy"));
+        copy.onclick = restore("copy");
+        buttons.append(back, copy);
+      }
+      const save = el("a", "btn small", t("download"));
+      save.href = `api/versions/file?${qs({ space, path: entry.path, id: v.id })}`;
+      buttons.append(save);
+      row.append(iconEl("restore"), text, buttons);
+      list.append(row);
+    }
+    body.push(list);
+  }
+  dialog.replaceChildren(el("h2", "", t("versionsTitle", { name: entry.name })), ...body, actions);
 }
 
 function shareEntry(entry) {

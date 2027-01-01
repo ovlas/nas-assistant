@@ -1115,7 +1115,7 @@ def test_nobody_sees_another_persons_people_or_gets_them_without_immich(client, 
     set_up(home)
     activate(client)
     _faces(home)
-    assert client.get("/api/immich/discover", headers=bob).json() == {"active": False}
+    assert client.get("/api/immich/discover", headers=bob).json() == {"active": False, "can_activate": True}  # offered, nothing shown
     person = "aaaaaaaa-0000-0000-0000-000000000001"
     assert client.get(f"/api/immich/people/{person}/thumb", headers=bob).status_code == 409  # no Immich: no key
     activate(client, "bob1")
@@ -1159,3 +1159,10 @@ def test_the_face_of_a_person_can_come_from_a_sharper_photo(client, home, alice)
     assert client.post(f"/api/immich/people/{person}/face", data={"path": "../x.jpg"}, headers=alice).status_code in (400, 404)
     assert client.post("/api/immich/people/not-an-id/face", data={"path": "Immich/2026/08/IMG_0102.HEIC"},
                        headers=alice).status_code == 400
+
+
+def test_someone_without_immich_yet_is_offered_faces_and_search(client, home, alice, bob):
+    set_up(home)
+    activate(client)  # alice has her account
+    assert client.get("/api/immich/discover", headers=bob).json() == {"active": False, "can_activate": True}
+    assert client.get("/api/immich/discover", headers=alice).json()["active"]

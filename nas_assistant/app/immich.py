@@ -1369,7 +1369,8 @@ async def discover(user: User) -> dict:
     config = _load()
     account = (config.get("users") or {}).get(user.id)
     if not config.get("api_key") or not account:
-        return {"active": False}
+        # Immich is there but not for this person yet: the page offers it, so everyone gets faces and search.
+        return {"active": False, "can_activate": bool(config.get("api_key")) and not account}
     features = await _server_features(config)
     on = search_on(config)
     result = {"active": True, "search": on and features.get("smartSearch", True) is not False,

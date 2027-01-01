@@ -140,3 +140,48 @@ def test_a_file_changed_since_the_backup_is_not_a_fault(backup_disk):
     (nas / "users/alice1/f1.txt").write_bytes(b"newer")
     result = backup.verify()
     assert result["ok"] and result["files"] == 4
+
+
+def test_previous_versions_of_a_file(backup_disk, client, alice, monkeypatch):
+    import os
+    nas, current = backup_disk
+    doc = nas / "users/alice1/f2.txt"
+    first = doc.read_bytes()
+    # The file changes twice, with a backup after each change.
+    doc.write_bytes(b"second version")
+    os.utime(doc, (time_ago(-5), time_ago(-5)))  # a little later than the first
+    assert backup.run()["ok"]
+    doc.write_bytes(b"third, of now")
+    versions = backup.versions(doc)
+    # Tonight's copy (the second) and the one the backup replaced (the first)
+    assert [v["size"] for v in versions] == [len(b"second version"), len(first)]
+    copy = backup.version_file(doc, versions[-1]["id"])
+    assert copy.read_bytes() == first
+    for bad in ["..", "../current", "", "x/y"]:
+        with pytest.raises(Exception):
+            backup.version_file(doc, bad)
+
+
+def time_ago(seconds):
+    import time
+    return time.time() - seconds
+
+
+def test_putting_a_version_back(backup_disk, client, alice, monkeypatch):
+    from nas_assistant.app import storage
+    nas, current = backup_disk
+    monkeypatch.setattr(storage, "NAS_ROOT", nas)
+    doc = nas / "users/alice1/f4.txt"
+    old = doc.read_bytes()
+    doc.write_bytes(b"spoiled")
+    r = client.get("/api/versions", params={"space": "personal", "path": "f4.txt"}, headers=alice)
+    info = r.json()
+    assert r.status_code == 200, r.text
+    assert info["backup"] and info["versions"]
+    vid = info["versions"][0]["id"]
+    r = client.post("/api/versions/restore", data={"space": "personal", "path": "f4.txt", "id": vid, "mode": "copy"}, headers=alice)
+    assert r.status_code == 200, r.text
+    assert (nas / "users/alice1" / r.json()["name"]).read_bytes() == old and doc.read_bytes() == b"spoiled"
+    r = client.post("/api/versions/restore", data={"space": "personal", "path": "f4.txt", "id": vid, "mode": "replace"}, headers=alice)
+    assert r.status_code == 200 and r.json()["trash_id"]
+    assert doc.read_bytes() == old

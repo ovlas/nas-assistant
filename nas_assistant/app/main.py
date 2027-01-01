@@ -529,6 +529,57 @@ async def backup_now(user: User = Depends(admin_user)):
     return {"ok": True}
 
 
+@app.get("/api/versions")
+async def file_versions(space: str, path: str, user: User = Depends(current_user)):
+    """Earlier versions of one of your files, from the nightly backup."""
+    if backup.STATE != "mounted":
+        return {"backup": False, "versions": []}
+    full = storage.resolve(user, space, path)
+    if not full.is_file():
+        raise HTTPException(404, "File not found")
+    return {"backup": True, "versions": await run_in_threadpool(backup.versions, full),
+            "keep_days": backup.KEEP_DAYS, "kept_by_immich": bool(storage.kept_by(user, space, path))}
+
+
+@app.get("/api/versions/file")
+async def file_version_download(space: str, path: str, id: str, user: User = Depends(current_user)):
+    full = storage.resolve(user, space, path)
+    copy = backup.version_file(full, id)
+    stamp = time.strftime("%Y-%m-%d %H.%M", time.localtime(copy.stat().st_mtime))
+    response = file_response(copy)
+    response.headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(f'{full.stem} ({stamp}){full.suffix}')}"
+    return response
+
+
+@app.post("/api/versions/restore")
+async def file_version_restore(request: Request, user: User = Depends(current_user)):
+    """Put an earlier version back: "replace" (the file of now goes to Recently deleted, so it
+    can come back too) or "copy" (next to it, with the date in its name)."""
+    space, path, version_id, mode = await _fields(request, "space", "path", "id", "mode")
+    if mode not in ("replace", "copy"):
+        raise HTTPException(400, "Unknown mode")
+    if storage.kept_by(user, space, path):
+        raise HTTPException(409, "Immich keeps this photo: it can't be replaced here")
+    full = storage.resolve(user, space, path)
+    if not full.is_file():
+        raise HTTPException(404, "File not found")
+    copy = backup.version_file(full, version_id)
+    stamp = time.strftime("%Y-%m-%d %H.%M", time.localtime(copy.stat().st_mtime))
+
+    def put_back() -> dict:
+        if mode == "replace":
+            item_id = storage.move_to_trash(user, space, path)
+            target = full
+        else:
+            item_id = None
+            target = storage._free_name(full.parent, f"{full.stem} ({stamp}){full.suffix}")
+        partial = target.with_name(f".{target.name}.restore")
+        shutil.copy2(copy, partial)
+        os.replace(partial, target)
+        return {"name": target.name, "trash_id": item_id}
+    return await run_in_threadpool(put_back)
+
+
 @app.post("/api/backup/verify")
 async def backup_verify(user: User = Depends(admin_user)):
     """Read some files back from the backup disk and compare them with the originals, now."""

@@ -1,9 +1,11 @@
 # Changelog
 
-## 1.2.42
+## 1.2.43
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- **Previous versions** of a file, like Time Machine: in a file's ⋯ menu, how it was each time the nightly backup replaced it. Restore puts one back (the file of now goes to Recently deleted), Copy puts it next to it, or Download. Needs a backup disk; without one the dialog says how
+- Faces and search for everyone: someone who doesn't have Immich yet sees, in Photos, "Faces and search" with **Turn on** (to Phone backup), instead of nothing
 - In Home Assistant's sidebar NAS Assistant shows a house, like its icon, instead of a hard disk (the sidebar takes only Material Design Icons)
 - **Share a link**: photos, an album, a folder or a file for someone without Home Assistant. The link opens a simple page in any browser, with no account: the photos as a grid, a viewer (swipe on a phone), videos, and downloads (one file, or everything as a .zip). It works for 1, 7 or 30 days or with no end, and can ask for a password. It shows only what was shared, looked up again each time with its maker's rights (an album shows what is in it now; a folder never what is above it). On an album, in the ⋯ menu of files and folders, and for the photos picked with Select. The Home page lists your links with how many times each was opened, to copy or stop them. Through the public address when set, so it works anywhere
 - On the TV, much faster: with an Apple TV the page waited for Home Assistant, which answers an AirPlay "play" only when the video is over, so after 20 seconds it gave up (and the Apple TV stopped). Now the page hears back at once and the call stays open in the background. An Apple TV also gets videos filmed upright as they are, at once, instead of waiting for an upright copy (it turns them itself). Photos are made ready before the TV asks (in a slideshow, the next one while the current one shows); upright copies for Google Cast are made about twice as fast; the list of TVs is quicker and no longer shows AirPlay speakers (HomePod)

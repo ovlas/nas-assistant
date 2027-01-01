@@ -256,6 +256,11 @@ Backup card unlocks:
 - The latest copy of everything is in `NAS Assistant Backup/current/`, readable on any computer.
 - The backup disk is used as is and never formatted: nothing outside its `NAS Assistant Backup` folder is touched.
 - Administrators can start a backup at any time with **Back up now**.
+- **Previous versions**, like Time Machine: in a file's **⋯** menu, **Previous versions** lists how the file was
+  each time a backup replaced it (kept **Keep old versions** days), and tonight's copy if it changed since. **Restore**
+  puts one back (the file of now goes to Recently deleted, so it can come back too), **Copy** puts it next to it with
+  the date in its name, **Download** saves it. Each person sees only the versions of their own files and Family's.
+  Without a backup disk the dialog says how to add one.
 - **The backup is checked**: after every good backup, 20 files picked at random (at most 2 GB) are read back from the
   backup disk and compared byte for byte with the originals. The Backup card says "Checked … : 20 files read back, the
   same as the originals". A copy that differs (a backup disk starting to fail: the nightly backup can't see it, as size
