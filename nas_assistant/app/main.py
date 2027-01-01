@@ -272,6 +272,18 @@ async def immich_search(q: str = "", user: User = Depends(current_user)):
     return {"query": q, "items": items, "total": len(items)}
 
 
+@app.get("/api/immich/people/named")
+async def immich_person_named(name: str = "", except_id: str = "", user: User = Depends(current_user)):
+    """Someone already called this (before naming a face: is it the same person?)."""
+    return {"person": await immich.named(user, name, except_id)}
+
+
+@app.post("/api/immich/people/{person_id}/merge")
+async def immich_person_merge(person_id: str, ids: str = Form(...), user: User = Depends(current_user)):
+    """The faces in `ids` (comma separated) are the same person as this one: merge them into it."""
+    return await immich.merge_people(user, person_id, [i.strip() for i in ids.split(",") if i.strip()])
+
+
 @app.get("/api/immich/people/{person_id}/photos")
 async def immich_person_photos(person_id: str, user: User = Depends(current_user)):
     items = _with_favs(user, await immich.person_photos(user, person_id))

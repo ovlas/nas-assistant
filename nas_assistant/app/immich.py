@@ -904,9 +904,9 @@ async def status(user: User, lan_ip: str) -> dict:
 # up in Recently deleted too, and the ones put back there show again here.
 
 # Reading and deleting the user's photos, and the people Immich found in them (faces: see
-# them, name them, hide one). Keys made before 1.2.30 have no person.* rights: linking once
-# more makes a new key (see discover).
-KEY_PERMISSIONS = ["asset.read", "asset.view", "asset.delete", "person.read", "person.update"]
+# them, name them, hide one, merge two that are the same person). Keys made before 1.2.30 have
+# no person.* rights, and before 1.2.33 no person.merge: linking once more makes a new key.
+KEY_PERMISSIONS = ["asset.read", "asset.view", "asset.delete", "person.read", "person.update", "person.merge"]
 TRASH_PREFIX = "immich-"  # ids of Immich's trash items in Recently deleted
 LINK_NEEDED = "Link your Immich account to delete its photos from here"
 SYNC_SECONDS = 15 * 60
@@ -1408,6 +1408,59 @@ async def update_person(user: User, person_id: str, name: Optional[str] = None,
             raise
         found = await _as_user(user.id, "PUT", path, body)  # Immich before 4
     return _person(found or {"id": person_id, **body})
+
+
+def _same_name(a: str, b: str) -> bool:
+    return " ".join((a or "").split()).casefold() == " ".join((b or "").split()).casefold() != ""
+
+
+async def _my_people(user: User) -> List[dict]:
+    """All the people Immich found in this person's photos, hidden ones too."""
+    found = await _as_user(user.id, "GET", f"/people?withHidden=true&size={PEOPLE_MAX}") or {}
+    return (found.get("people") if isinstance(found, dict) else found) or []
+
+
+async def named(user: User, name: str, except_id: str = "") -> Optional[dict]:
+    """Someone already called this ("Selene" and "selene " are the same name): before giving a
+    face that name, the page asks whether it is the same person, to merge the two."""
+    if except_id:
+        _check_id(except_id)
+    if not " ".join((name or "").split()):
+        return None
+    for person in await _my_people(user):
+        if person.get("id") != except_id and _same_name(person.get("name", ""), name):
+            return _person(person)
+    return None
+
+
+async def merge_people(user: User, person_id: str, others: List[str]) -> dict:
+    """Two (or more) faces that are the same person become one: `person_id` stays, the others'
+    photos move to it. In Immich too. Only one's own people."""
+    _check_id(person_id)
+    others = [_check_id(o) for o in dict.fromkeys(others) if o != person_id]
+    if not others:
+        raise HTTPException(400, "Choose who to merge")
+    mine = {p.get("id"): p for p in await _my_people(user)}
+    if person_id not in mine or any(o not in mine for o in others):
+        raise HTTPException(404, "Not found")
+    try:
+        # Immich 3.2.1 and later: an ordered list, the first stays (and gives the name, if it has one)
+        answers = await _as_user(user.id, "POST", "/people/merge", {"ids": [person_id] + others})
+    except HTTPException as err:
+        if err.status_code != 404:
+            raise
+        answers = await _as_user(user.id, "POST", f"/people/{person_id}/merge", {"ids": others})  # older
+    failed = [a.get("id") for a in answers or [] if isinstance(a, dict) and not a.get("success")
+              and a.get("id") != person_id]
+    if failed and len(failed) == len(others):
+        raise HTTPException(502, "Immich could not merge these people")
+    # The name: the one that stays, or else the first of the others that has one
+    kept = next((p for p in await _my_people(user) if p.get("id") == person_id), None) or mine[person_id]
+    if not kept.get("name"):
+        name = next((mine[o].get("name") for o in others if mine[o].get("name")), "")
+        if name:
+            kept = await _as_user(user.id, "PATCH", f"/people/{person_id}", {"name": name}) or {**kept, "name": name}
+    return {"person": _person(kept), "merged": [o for o in others if o not in failed], "failed": failed}
 
 
 def _as_items(user: User, assets: List[dict]) -> List[dict]:

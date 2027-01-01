@@ -42,6 +42,7 @@ class FakeHome:
         self.assets = []  # photos in Immich: {"id", "ownerId", "originalPath", "visibility", ...}
         self.trash_days = 30
         self.faces = []  # people Immich found: {"id", "ownerId", "name", "isHidden", "assets": [ids]}
+        self.old_merge = False  # an Immich before 3.2.1: only POST /people/{id}/merge
         self.ml = True  # machine learning on: smart search and faces
 
     def add_photo(self, user, rel, data=b"photo", motion=None, owner="im-1"):
@@ -192,14 +193,31 @@ class FakeHome:
             owner = self.user_keys.get(key)
             if not owner:
                 raise immich.ImmichError(401, "Invalid API key")
-            need = "person.read" if method == "GET" else "person.update"
+            merging = path == "/people/merge" or path.endswith("/merge")
+            need = "person.read" if method == "GET" else "person.merge" if merging else "person.update"
             if need not in self.key_perms[key] and "all" not in self.key_perms[key]:
                 raise immich.ImmichError(403, f"Missing required permission: {need}")
             mine = [p for p in self.faces if p["ownerId"] == owner]
             if path.startswith("/people?"):
-                shown = [p for p in mine if not p["isHidden"]]
+                shown = [p for p in mine if "withHidden=true" in path or not p["isHidden"]]
                 return {"people": [{k: v for k, v in p.items() if k != "assets"} for p in shown],
-                        "hidden": len(mine) - len(shown), "total": len(mine)}
+                        "hidden": len([p for p in mine if p["isHidden"]]), "total": len(mine)}
+            if merging:
+                if path == "/people/merge":
+                    if self.old_merge:
+                        raise immich.ImmichError(404, "Cannot POST /api/people/merge")
+                    ids = body["ids"]
+                else:
+                    ids = [path.split("/")[2]] + body["ids"]
+                people = [next((p for p in mine if p["id"] == i), None) for i in ids]
+                if any(p is None for p in people):
+                    raise immich.ImmichError(400, "Not found or no person.merge access")
+                kept = people[0]
+                kept["name"] = next((p["name"] for p in people if p["name"]), "")
+                for other in people[1:]:
+                    kept["assets"] += [a for a in other["assets"] if a not in kept["assets"]]
+                    self.faces.remove(other)
+                return [{"id": i, "success": True} for i in ids[1:]]
             person = next((p for p in mine if p["id"] == path.split("/")[2]), None)
             if not person:
                 raise immich.ImmichError(400, "Not found or no person.read access")
@@ -940,6 +958,89 @@ def test_the_people_immich_found_show_in_photos_with_their_photos(client, home, 
     info = client.get("/api/immich/discover", headers=alice).json()
     assert info["people"] == [] and info["hidden"] == 1
     assert client.get(f"/api/immich/people/{person}/photos", headers=alice).json()["total"] == 2
+
+
+SELENE = "aaaaaaaa-0000-0000-0000-000000000001"
+SELENE2 = "aaaaaaaa-0000-0000-0000-000000000002"
+BOBS = "bbbbbbbb-0000-0000-0000-000000000001"
+
+
+def _two_faces_of_one_person(home):
+    """Immich found Selene twice: one face named, one not, in different photos."""
+    mum1, mum2, beach = _faces(home)
+    home.faces[0]["name"] = "Selene"
+    home.faces.append({"id": SELENE2, "ownerId": "im-1", "name": "", "isHidden": False, "isFavorite": False,
+                       "assets": [beach["id"]]})
+    return mum1, mum2, beach
+
+
+def test_a_name_already_given_is_found_to_ask_if_it_is_the_same_person(client, home, alice):
+    set_up(home)
+    activate(client)
+    _two_faces_of_one_person(home)
+    found = client.get("/api/immich/people/named", params={"name": "  selene ", "except_id": SELENE2},
+                       headers=alice).json()["person"]
+    assert found["id"] == SELENE and found["name"] == "Selene"
+    # Not herself, and not a name nobody has
+    assert client.get("/api/immich/people/named", params={"name": "Selene", "except_id": SELENE},
+                      headers=alice).json()["person"] is None
+    assert client.get("/api/immich/people/named", params={"name": "Mario"}, headers=alice).json()["person"] is None
+    # A hidden person with that name counts too
+    home.faces[0]["isHidden"] = True
+    assert client.get("/api/immich/people/named", params={"name": "Selene", "except_id": SELENE2},
+                      headers=alice).json()["person"]["id"] == SELENE
+
+
+def test_two_faces_of_the_same_person_become_one(client, home, alice):
+    set_up(home)
+    activate(client)
+    _two_faces_of_one_person(home)
+    r = client.post(f"/api/immich/people/{SELENE}/merge", data={"ids": SELENE2}, headers=alice)
+    assert r.status_code == 200, r.text
+    assert r.json()["person"] == {"id": SELENE, "name": "Selene", "hidden": False, "favorite": False}
+    assert r.json()["merged"] == [SELENE2]
+    merges = [c for c in home.calls if c[:3] == ("immich", "POST", "/people/merge")]
+    assert merges[-1][3] == {"ids": [SELENE, SELENE2]}  # the one that stays comes first
+    info = client.get("/api/immich/discover", headers=alice).json()
+    assert [p["id"] for p in info["people"]] == [SELENE]
+    photos = client.get(f"/api/immich/people/{SELENE}/photos", headers=alice).json()
+    assert photos["total"] == 3  # her photos from both faces
+
+
+def test_merging_into_an_unnamed_face_keeps_the_name(client, home, alice):
+    set_up(home)
+    activate(client)
+    _two_faces_of_one_person(home)
+    home.old_merge = True  # an older Immich: the other way of asking
+    r = client.post(f"/api/immich/people/{SELENE2}/merge", data={"ids": SELENE}, headers=alice)
+    assert r.status_code == 200 and r.json()["person"]["name"] == "Selene"
+    assert any(c[:3] == ("immich", "POST", f"/people/{SELENE2}/merge") for c in home.calls)
+
+
+def test_only_ones_own_people_are_merged(client, home, alice):
+    set_up(home)
+    activate(client)
+    _two_faces_of_one_person(home)
+    home.faces.append({"id": BOBS, "ownerId": "im-2", "name": "Bob", "isHidden": False, "isFavorite": False,
+                       "assets": []})
+    r = client.post(f"/api/immich/people/{SELENE}/merge", data={"ids": BOBS}, headers=alice)
+    assert r.status_code == 404 and len(home.faces) == 3
+    assert client.post(f"/api/immich/people/{SELENE}/merge", data={"ids": SELENE}, headers=alice).status_code == 400
+    assert client.post(f"/api/immich/people/{SELENE}/merge", data={"ids": "../x"}, headers=alice).status_code == 400
+
+
+def test_a_key_without_the_right_to_merge_asks_to_link_once(client, home, alice):
+    set_up(home)
+    activate(client)
+    _two_faces_of_one_person(home)
+    old = next(iter(home.user_keys))
+    home.key_perms[old] = ["asset.read", "asset.view", "asset.delete", "person.read", "person.update"]  # 1.2.30
+    assert len(client.get("/api/immich/discover", headers=alice).json()["people"]) == 2  # people still show
+    r = client.post(f"/api/immich/people/{SELENE}/merge", data={"ids": SELENE2}, headers=alice)
+    assert r.status_code == 409 and r.json()["detail"] == immich.PEOPLE_LINK_NEEDED
+    assert client.post("/api/immich/link", headers=alice).status_code == 200
+    assert "person.merge" in home.key_perms[next(iter(home.user_keys))]
+    assert client.post(f"/api/immich/people/{SELENE}/merge", data={"ids": SELENE2}, headers=alice).status_code == 200
 
 
 def test_search_finds_photos_by_what_they_show_and_files_by_name(client, home, alice):
