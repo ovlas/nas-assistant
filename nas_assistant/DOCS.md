@@ -247,7 +247,9 @@ takes a few minutes (about 2 GB to download); the card shows each step, and you 
 4. Tap the cloud at the top of Immich, choose the albums to back up and turn backup on.
 
 The page ticks off the last steps by itself: *Phone connected* when the app logs in, then *All set* with how many
-photos and videos already arrived.
+photos and videos already arrived. From then on the card leaves the Home page: it is in the menu, under **System →
+Phone backup**, where **Connect another phone** adds a new phone or an iPad to the same account. (If Immich stops
+answering, the card comes back to the Home page, so it is seen.)
 
 **Where the photos go.** Immich files them by year and month, and they appear in the **Immich** folder of your
 space (`Immich/2026/12/IMG_0001.HEIC`), so they are in your Photos, your collections and the nightly backup like

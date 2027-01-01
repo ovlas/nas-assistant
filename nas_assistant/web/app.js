@@ -226,7 +226,7 @@ function setHeader(title, subtitle) {
   $("new-folder").hidden = state.view !== "files";
   $("layout-switch").hidden = state.view !== "files";
   document.querySelectorAll("#layout-switch button").forEach((b) => b.classList.toggle("active", b.dataset.layout === state.layout));
-  $("upload-btn").hidden = ["trash", "disks", "collections", "collection", "cleanup"].includes(state.view) || isDisk(state.space);
+  $("upload-btn").hidden = ["trash", "disks", "phone", "collections", "collection", "cleanup"].includes(state.view) || isDisk(state.space);
   $("folder-btn").hidden = $("upload-btn").hidden || state.view !== "files";
   $("empty-trash").hidden = true;
   $("tv-btn").hidden = true;  // shown by the photo views once they have items
@@ -259,7 +259,7 @@ function render() {
   $("chips").innerHTML = "";
   $("home").replaceChildren();
   $("disks").replaceChildren();
-  $("disks").hidden = state.view !== "disks";
+  $("disks").hidden = state.view !== "disks" && state.view !== "phone";
   $("collections").replaceChildren();
   $("collections").hidden = state.view !== "collections";
   $("cleanup").replaceChildren();
@@ -269,6 +269,7 @@ function render() {
   $("home").hidden = state.view !== "home";
   if (state.view === "home") return renderHome();
   if (state.view === "disks") return renderDisks();
+  if (state.view === "phone") return renderPhone();
   if (state.view === "collections") return renderCollections();
   if (state.view === "collection") return renderCollection();
   if (state.view === "trash") return renderTrash();
@@ -1044,10 +1045,15 @@ async function renderHome() {
     return stale(seq) || showEmpty(t("homeLoadError"), err.message);
   }
   if (stale(seq)) return;  // the user moved on while loading
+  // Phone backup up and running: its card leaves the home for the menu (System).
+  const settled = immichSettled(state.immich);
+  paintPhoneNav();
+  if (settled && immichOnHome) snack(t("immichInMenu"), t("show"), () => go("personal", "phone"));
+  immichOnHome = !settled;
   $("home").replaceChildren(
     profileCard(status.usage),
     photosCard(data.photos),
-    immichCard(state.immich),
+    settled ? document.createDocumentFragment() : immichCard(state.immich),
     filesCard(data.recent),
     familyCard(data.family),
     backupCard(state.backup),
@@ -1117,6 +1123,37 @@ function immichSubtitle(info) {
   const p = info.progress || {};
   if (p.photos || p.videos) return t("immichBackedUp", { photos: p.photos, videos: p.videos });
   return t(p.phone ? "immichPhoneLinked" : "immichWaitingPhone");
+}
+
+// Set up, the phone connected and photos already in: nothing left to do on this card.
+// While Immich isn't answering it stays in front, so the problem is seen.
+function immichSettled(info) {
+  const p = (info && info.progress) || {};
+  return !!(info && info.setup === "ready" && info.active && info.running && (p.photos || p.videos));
+}
+
+let immichOnHome = false;
+
+// In the menu, under System, once the user has Immich on: to connect another phone, see
+// what was backed up, or turn things on and off. (Everyone has it, not just administrators.)
+function paintPhoneNav() {
+  const show = !!(state.immich && state.immich.setup === "ready" && state.immich.active);
+  document.querySelectorAll(".nav-phone").forEach((node) => { node.hidden = !show; });
+  const admin = !!(state.user && state.user.is_admin);
+  document.querySelectorAll(".nav-system").forEach((node) => { node.hidden = !admin && !show; });
+}
+
+async function renderPhone() {
+  setHeader(t("immichTitle"), t("immichSub"));
+  const seq = renderSeq;
+  try {
+    state.immich = await api("api/immich");
+  } catch (err) {
+    return stale(seq) || showEmpty(t("homeLoadError"), err.message);
+  }
+  if (stale(seq)) return;
+  paintPhoneNav();
+  $("disks").append(immichCard(state.immich));
 }
 
 function immichCard(info) {
@@ -1286,11 +1323,12 @@ function immichRemoteRow(info) {
 }
 
 async function refreshImmich() {
-  if (state.view !== "home") return;
+  if (state.view !== "home" && state.view !== "phone") return;
   try {
     state.immich = await api("api/immich");
+    paintPhoneNav();
     const old = document.querySelector(".immich-card");
-    if (old && state.view === "home") old.replaceWith(immichCard(state.immich));
+    if (old && (state.view === "home" || state.view === "phone")) old.replaceWith(immichCard(state.immich));
   } catch { immichPoll = setTimeout(refreshImmich, 8000); }
 }
 
@@ -3820,6 +3858,7 @@ api("api/me")
   .then((u) => {
     state.user = u;
     document.querySelectorAll(".nav-admin").forEach((node) => { node.hidden = !u.is_admin; });
+    paintPhoneNav();
     const avatar = avatarEl("avatar", u.display_name);
     $("user").append(avatar, el("span", "", u.display_name));
   })
@@ -3827,3 +3866,4 @@ api("api/me")
   .finally(async () => {
     if (await loadStatus()) go("personal", "home");
   });
+api("api/immich").then((info) => { state.immich = state.immich || info; paintPhoneNav(); }).catch(() => {});
