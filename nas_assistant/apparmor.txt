@@ -8,7 +8,9 @@
 # - show each user's Immich photos inside the NAS disk, as read-only bind mounts;
 # - format a disk it was given, when asked, and read the health (SMART) of those disks;
 # - write only in its own folders: /data (settings), the three disks, and temporary files;
-# - run the programs it ships with: Python, the disk tools, ffmpeg, the TV media server.
+# - run the programs it ships with: Python, the disk tools, ffmpeg, the TV media server and
+#   the network drive for computers (smbd), whose logins it writes in the container's own
+#   /etc/passwd (reset at every start; no shell, no home, no password).
 #
 # Everything else in the container is read only, and the kernel's dangerous corners are off.
 profile nas_assistant flags=(attach_disconnected,mediate_deleted) {
@@ -32,6 +34,7 @@ profile nas_assistant flags=(attach_disconnected,mediate_deleted) {
   network inet6,
   network unix,
   network netlink raw,     # the TV server lists the network interfaces
+  network inet dgram,      # Bonjour: computers find the network drive
   unix,
   signal,
 
@@ -64,6 +67,7 @@ profile nas_assistant flags=(attach_disconnected,mediate_deleted) {
 
   # --- Files: read the system, write only in its own places --------------------------------
   /{bin,sbin,lib,usr,etc,opt,var,package,command,init}{,/**} r,
+  /etc/passwd rw,           # the logins of the network drive (the container's own file)
   /opt/nas_assistant/**/__pycache__/{,**} rw,
   /data/{,**} rwk,
   /nas/{,**} rwkl,

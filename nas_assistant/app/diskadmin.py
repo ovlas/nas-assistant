@@ -25,7 +25,7 @@ from typing import Dict, List, Optional
 import aiohttp
 from fastapi import HTTPException
 
-from . import backup, disks, dlna, grants, health, storage
+from . import backup, disks, dlna, grants, health, shares, storage
 
 log = logging.getLogger("uvicorn.error")
 
@@ -362,12 +362,14 @@ async def eject(role: str) -> None:
     lose their role, remembered to put them back in one tap when plugged in again; the NAS
     disk pauses the NAS until it is reactivated."""
     if role == "nas":
-        # The TV media server is paused on its own: it keeps files open on the disk.
+        # The TV media server and the network drive pause on their own: they keep files open on the disk.
         await dlna.halt()
+        await shares.halt()
         try:
             return await asyncio.get_running_loop().run_in_executor(None, _eject_nas)
         except HTTPException:
             dlna.resume()  # the disk stays: so do the TVs
+            shares.resume()  # and the computers
             raise
     if role not in ROLES:
         raise HTTPException(400, "Unknown role")

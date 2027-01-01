@@ -59,6 +59,7 @@ const ICON_PATHS = {
   layoutIcons: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>',
   layoutGrid: '<rect x="3.5" y="4" width="17" height="10" rx="2"/><path d="M3.5 18h7M13.5 18h7"/>',
   phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 18.5h3"/>',
+  computer: '<rect x="4" y="4.5" width="16" height="11" rx="2"/><path d="M2 19.5h20"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2.4"/><path d="M16 8V6.4A2.4 2.4 0 0 0 13.6 4H6.4A2.4 2.4 0 0 0 4 6.4v7.2A2.4 2.4 0 0 0 6.4 16H8"/>',
   lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
   backup: '<path d="M7 18.5h-.5a4 4 0 0 1-.6-7.96A5.5 5.5 0 0 1 16.6 9a3.8 3.8 0 0 1 .9 7.5"/><path d="M12 20.5v-8M9 15.5l3-3 3 3"/>',
@@ -245,7 +246,7 @@ function setHeader(title, subtitle) {
   $("new-folder").hidden = state.view !== "files";
   $("layout-switch").hidden = state.view !== "files";
   document.querySelectorAll("#layout-switch button").forEach((b) => b.classList.toggle("active", b.dataset.layout === state.layout));
-  $("upload-btn").hidden = ["trash", "disks", "phone", "collections", "collection", "cleanup"].includes(state.view) || isDisk(state.space);
+  $("upload-btn").hidden = ["trash", "disks", "phone", "computer", "collections", "collection", "cleanup"].includes(state.view) || isDisk(state.space);
   $("folder-btn").hidden = $("upload-btn").hidden || state.view !== "files";
   $("empty-trash").hidden = true;
   $("tv-btn").hidden = true;  // shown by the photo views once they have items
@@ -278,7 +279,7 @@ function render() {
   $("chips").innerHTML = "";
   $("home").replaceChildren();
   $("disks").replaceChildren();
-  $("disks").hidden = state.view !== "disks" && state.view !== "phone";
+  $("disks").hidden = !["disks", "phone", "computer"].includes(state.view);
   $("collections").replaceChildren();
   $("collections").hidden = state.view !== "collections";
   $("cleanup").replaceChildren();
@@ -289,6 +290,7 @@ function render() {
   if (state.view === "home") return renderHome();
   if (state.view === "disks") return renderDisks();
   if (state.view === "phone") return renderPhone();
+  if (state.view === "computer") return renderComputer();
   if (state.view === "collections") return renderCollections();
   if (state.view === "collection") return renderCollection();
   if (state.view === "trash") return renderTrash();
@@ -1051,6 +1053,7 @@ const APP_COLORS = {
   devices: "linear-gradient(135deg, #64d2ff, #30d158)",
   collections: "linear-gradient(135deg, #ffd60a, #ff9f0a)",
   immich: "linear-gradient(135deg, #fa2921, #ed79b5 40%, #ffb400 70%, #1e83f7)",
+  computer: "linear-gradient(135deg, #8e8e93, #3a3a3c)",
 };
 
 async function renderHome() {
@@ -1159,8 +1162,7 @@ let immichOnHome = false;
 function paintPhoneNav() {
   const show = !!(state.immich && state.immich.setup === "ready" && state.immich.active);
   document.querySelectorAll(".nav-phone").forEach((node) => { node.hidden = !show; });
-  const admin = !!(state.user && state.user.is_admin);
-  document.querySelectorAll(".nav-system").forEach((node) => { node.hidden = !admin && !show; });
+  document.querySelectorAll(".nav-system").forEach((node) => { node.hidden = false; });  // Computer is for everyone
   paintTabEdges();
 }
 
@@ -1559,6 +1561,82 @@ function copyField(label, value) {
   const box = el("label", "copy-label");
   box.append(el("span", "", label), wrap);
   return box;
+}
+
+// --- Computers: the network drive at home, WebDAV from outside ------------------
+
+async function renderComputer(fresh) {
+  setHeader(t("computerTitle"), t("computerSub"));
+  const seq = renderSeq;
+  let info;
+  try {
+    info = await api("api/computer");
+  } catch (err) {
+    return stale(seq) || showEmpty(t("homeLoadError"), err.message);
+  }
+  if (stale(seq)) return;
+  $("disks").replaceChildren(computerCard(info, fresh));
+}
+
+async function computerPassword() {
+  const made = await api("api/computer/password", { method: "POST" });
+  renderSeq++;
+  renderComputer(made);
+}
+
+function computerSteps(title, lines, address) {
+  const part = el("div", "computer-way");
+  part.append(el("h3", "", title));
+  const steps = el("ol", "steps");
+  for (const line of lines) steps.append(el("li", "", line));
+  part.append(steps);
+  if (address) part.append(copyField(t("computerAddress"), address));
+  return part;
+}
+
+function computerCard(info, fresh) {
+  const node = card("computer-card", "computer", APP_COLORS.computer, t("computerTitle"),
+    info.on ? t("computerOnSub", { login: info.login }) : t("computerOffSub"));
+  const body = el("div", "card-body");
+  if (info.blocked) body.append(el("p", "notice", t("computerBlocked")));
+  if (!info.on) {
+    body.append(el("p", "", t("computerIntro", { family: info.family })));
+    const on = el("button", "btn primary", t("computerTurnOn"));
+    on.onclick = () => computerPassword().catch((err) => alert(tError(err.message)));
+    body.append(on);
+    node.append(body);
+    return node;
+  }
+  body.append(copyField(t("computerLogin"), info.login));
+  if (fresh && fresh.password) {
+    body.append(copyField(t("computerPassword"), fresh.password), el("p", "computer-once", t("computerPasswordOnce")));
+  }
+  const again = el("button", "btn", t("computerNewPassword"));
+  again.onclick = () => {
+    if (!confirm(t("computerNewPasswordConfirm"))) return;
+    computerPassword().catch((err) => alert(tError(err.message)));
+  };
+  body.append(again);
+  const folders = t("computerFolders", { share: info.share, family: info.family });
+  body.append(computerSteps(t("computerHome"), [t("computerHome1", { name: info.name }), t("computerHome2"), folders],
+    info.smb));
+  if (info.webdav) {
+    body.append(computerSteps(t("computerAway"), [t("computerAway1"), t("computerAway2"), folders], info.webdav));
+    body.append(el("p", "card-sub computer-note", t("computerAwayBig")));
+  } else {
+    body.append(computerSteps(t("computerAway"), [t("computerAwayNone")]));
+  }
+  body.append(computerSteps(t("computerWindows"), [t("computerWindows1")], info.windows));
+  body.append(computerSteps(t("computerIphone"), [t("computerIphone1")], info.smb));
+  const off = el("button", "btn link subtle", t("computerTurnOff"));
+  off.onclick = async () => {
+    if (!confirm(t("computerTurnOffConfirm"))) return;
+    try { await api("api/computer", { method: "DELETE" }); renderSeq++; renderComputer(); }
+    catch (err) { alert(tError(err.message)); }
+  };
+  body.append(off);
+  node.append(body);
+  return node;
 }
 
 function showConnect(dialog, field, info, name) {

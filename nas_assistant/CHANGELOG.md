@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.28
+## 1.2.29
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- From the computer, like a network drive: a new **Computer** page (menu, System) gives each person a user name and a password. At home the Mac's Finder sees "NAS Assistant" under Network by itself (SMB, served inside NAS Assistant and announced with Bonjour, no Samba share add-on), and so do Windows and the Files app of iPhone and iPad. Away from home the same folders open in the Finder at the public address, `/dav/` (WebDAV), with the same name and password. Each person sees their own space and Family, never someone else's; the Immich folder is read only; what is deleted from a computer goes to Recently deleted. If the Samba share add-on is on (same port), the page says so and NAS Assistant starts by itself once it is stopped
 - The settings that belong with the files (the Immich accounts and keys, the phones paired with a Shortcut) are also copied to the NAS disk, in `.nas_assistant/settings`. A NAS Assistant installed again, or the other NAS Assistant add-on on the same disk, gets them back by itself at start: Immich photos, phone backup and deleting from Immich keep working without linking Immich again. A copy that works is never replaced by settings without keys
 - On the phone the big profile card at the top of Home is gone: the round photo and the name sit at the top left, with the free space under the name and a small ring that shows how full the disk is, like the battery widget of an iPhone (orange from 85%, red from 95%). Photos and the rest show up at once. The Home Assistant button moves to the top right, in the same row. On a computer Home stays as it was
 - New icon: the house is in Home Assistant blue (#18BCF2, as Home Assistant and Music Assistant use, it was a duller blue) and has the same outline as Music Assistant's. The disk lies flat in the lower part of the house, as Music Assistant's letters do, so the house reads wide and low like the rest of the family

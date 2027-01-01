@@ -320,6 +320,31 @@ twice costs nothing.
 | Tailscale add-on | `http://<Tailscale name of Home Assistant>:8456` | Private, encrypted, no size limit; needs the Tailscale app on the phone. |
 | Home Assistant Cloud (Nabu Casa) only | home address | Nabu Casa forwards Home Assistant itself, not add-on ports, so Shortcuts can't reach NAS Assistant through it. The overnight automation at home still backs up everything; the upcoming mobile app will log in through Home Assistant and also work via Nabu Casa. |
 
+## From the computer (Finder, Windows, Files app)
+
+NAS Assistant works as a network drive, like a NAS, without the Samba share add-on. Each person turns it
+on for themselves in **Computer** (in the menu, under System): they get a user name and a password, shown
+once (their Home Assistant password can't be used for this). **New password** replaces it on every computer;
+**Turn off** stops it.
+
+- **At home, Mac**: in the Finder, "NAS Assistant" is under Network (or Locations). Press **Connect As…**,
+  type the name and password and tick Remember. Or Go → Connect to Server, `smb://<Home Assistant's address>`.
+- **Windows**: in File Explorer type `\\<Home Assistant's address>`.
+- **iPhone and iPad**: Files app → ⋯ → Connect to Server → `smb://<Home Assistant's address>`.
+- **Away from home, Mac**: Finder → Go → Connect to Server → `https://<public address>/dav/`, with the same
+  name and password (needs the **Public address** option, see below). Through Cloudflare a single upload can't
+  be over 100 MB: upload bigger files from the NAS Assistant page, which sends them in pieces. Downloading
+  works for any file.
+
+Each person sees two folders: their own space and Family (named as the **Shared folder name** option).
+Nobody sees another person's space. The Immich folder is read only, and what is deleted from a computer
+goes to Recently deleted, as from the page. At home the computer sees the files of the NAS disk; files kept
+on an extra-storage disk show in the page.
+
+At home this is SMB, served inside NAS Assistant (Samba's server) and announced with Bonjour; it answers
+only on the home network. Only one program can use the SMB port: while the Samba share add-on runs, the
+Computer page says so and NAS Assistant waits, then starts by itself once Samba share is stopped.
+
 ## Using it
 
 - **Home**: an iCloud-style welcome page with your storage, latest photos, recent files, what the family

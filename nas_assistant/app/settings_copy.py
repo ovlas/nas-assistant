@@ -1,5 +1,5 @@
 """A copy, on the NAS disk, of the settings that belong with its files: the Immich accounts and
-keys, and the phones paired with a Shortcut. They live in the add-on's own /data, which goes
+keys, the phones paired with a Shortcut, and the names and passwords for computers. They live in the add-on's own /data, which goes
 away when the add-on is removed and which another NAS Assistant (the official add-on and a copy
 of it) doesn't see. With the copy in .nas_assistant/settings, the settings come back with the disk.
 
@@ -22,8 +22,8 @@ def _folder() -> Path:
 
 
 def _files() -> List[Path]:
-    from . import devices, immich  # they save through keep(): imported here, not at the top
-    return [immich.CONFIG_FILE, devices.DEVICES_FILE]
+    from . import devices, immich, shares  # they save through keep(): imported here, not at the top
+    return [immich.CONFIG_FILE, devices.DEVICES_FILE, shares.ACCOUNTS_FILE]
 
 
 def _is_immich(path: Path) -> bool:

@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlencode, quote
 
-from . import albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, storage, tv
+from . import albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, shares, storage, tv, webdav
 from .auth import User, admin_user, avatar, current_user
 from .kinds import media_kind
 
@@ -93,9 +93,24 @@ async def find_home_address():
         for iface in sorted(interfaces, key=lambda i: not i.get("primary")):
             for address in (iface.get("ipv4") or {}).get("address") or []:
                 LAN_IP_URL = f"http://{address.split('/')[0]}:8456"
+                shares.set_lan_ip(address.split("/")[0])  # computers find the network drive there
                 return
     except (aiohttp.ClientError, TimeoutError, ValueError):
         pass
+
+
+@app.on_event("startup")
+def start_network_drive():
+    # After the home address is known: Bonjour announces the network drive there.
+    asyncio.get_running_loop().create_task(shares.start())
+
+
+@app.on_event("shutdown")
+def stop_network_drive():
+    shares.stop()
+
+
+app.include_router(webdav.router)
 
 
 @app.on_event("startup")
@@ -414,6 +429,29 @@ async def device_upload_chunk(request: Request, name: str, offset: int = 0, fina
         return {"offset": partial.stat().st_size}
     lang = request.headers.get("Accept-Language", "en")[:2].lower()
     return await run_in_threadpool(_place, user, partial, os.path.basename(name), space, lang)
+
+
+# --- Computers: the network drive at home, WebDAV from outside ----------------------
+
+@app.get("/api/computer")
+async def computer_status(user: User = Depends(current_user)):
+    return shares.status(user)
+
+
+@app.post("/api/computer/password")
+async def computer_password(user: User = Depends(current_user)):
+    """A new name-and-password for this person's computers, shown once (switches it on)."""
+    if user.device:
+        raise HTTPException(403, "Not from a device key")
+    return {**shares.new_password(user), **shares.status(user)}
+
+
+@app.delete("/api/computer")
+async def computer_off(user: User = Depends(current_user)):
+    if user.device:
+        raise HTTPException(403, "Not from a device key")
+    shares.forget(user)
+    return shares.status(user)
 
 
 @app.get("/api/backup")

@@ -18,6 +18,11 @@ os.environ.update({
     "NAS_DEV_ADMINS": "admin1",
     "NAS_DEVICES_FILE": str(ROOT / "devices.json"),
     "NAS_KNOWN_DISKS_FILE": str(ROOT / "known.json"),
+    # The network drive: never the real /etc/passwd or /data in tests.
+    "NAS_SHARES_FILE": str(ROOT / "shares.json"),
+    "NAS_SAMBA_DIR": str(ROOT / "samba"),
+    "NAS_SAMBA_RUN": str(ROOT / "samba-run"),
+    "NAS_PASSWD_FILE": str(ROOT / "passwd"),
 })
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
