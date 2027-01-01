@@ -488,8 +488,16 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
                           background: var(--panel); backdrop-filter: blur(20px); box-shadow: var(--shadow); }
   .ha-fab i { width: 22px; height: 22px; }
   main { padding-top: 58px; }
-  .cloud { width: 120px; height: 120px; }
-  .big-avatar { width: 104px; height: 104px; font-size: 44px; }
+  /* On a phone the profile is one slim row: photo, name, and how full the disk is. */
+  .profile { flex-direction: row; justify-content: flex-start; text-align: left; padding: 12px 16px; gap: 14px; }
+  .profile .cloud { width: 52px; height: 52px; flex: none; }
+  .profile .cloud::before { display: none; }
+  .profile .big-avatar { width: 52px; height: 52px; font-size: 22px; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+  .profile-info { min-width: 0; }
+  .profile-info h1 { font-size: 19px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .profile-plan { display: none; }
+  .profile .bar { max-width: none; margin: 7px 0 4px; }
+  .profile .card-sub { margin-top: 0; font-size: 12.5px; }
   .trash-row { grid-template-columns: 44px 1fr auto; }
   .trash-row .btn.small span, #empty-trash span { display: inline; }
   .snack { bottom: calc(80px + var(--safe-bottom)); }
