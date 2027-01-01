@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>NAS Assistant</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f6fb; --panel: #fff; --text: #1d1d1f; --muted: #6e6e73; --line: rgba(0,0,0,.08);
+          --accent: #2f90dd; --shadow: 0 8px 30px rgba(20,40,80,.08); }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f1115; --panel: #1b1e24; --text: #f5f5f7; --muted: #a1a1a6; --line: rgba(255,255,255,.1); } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { max-width: 1100px; margin: 0 auto; padding: 28px 20px 12px; display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; font-weight: 600; width: 100%; }
+  .brand img { width: 22px; height: 22px; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: -.02em; flex: 1; min-width: 200px; }
+  .sub { color: var(--muted); font-size: 14px; width: 100%; margin-top: -6px; }
+  .btn { border: 0; border-radius: 999px; padding: 10px 18px; font: inherit; font-weight: 600; cursor: pointer; background: var(--panel);
+         color: var(--text); box-shadow: var(--shadow); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  .btn.primary { background: var(--accent); color: #fff; }
+  main { max-width: 1100px; margin: 0 auto; padding: 8px 20px 60px; }
+  .crumbs { display: flex; gap: 6px; flex-wrap: wrap; color: var(--muted); font-size: 14px; margin: 4px 0 14px; }
+  .crumbs a { color: var(--accent); cursor: pointer; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 4px; border-radius: 14px; overflow: hidden; }
+  .tile { position: relative; aspect-ratio: 1; background: var(--line); cursor: pointer; overflow: hidden; }
+  .tile img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s; }
+  .tile:hover img { transform: scale(1.03); }
+  .tile .play { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; border-radius: 50%; background: rgba(0,0,0,.55);
+                display: grid; place-items: center; }
+  .tile .play::after { content: ""; border-left: 10px solid #fff; border-top: 6px solid transparent; border-bottom: 6px solid transparent; margin-left: 3px; }
+  .list { background: var(--panel); border-radius: 16px; box-shadow: var(--shadow); margin-top: 16px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .size { color: var(--muted); font-size: 13px; }
+  .row.folder { cursor: pointer; font-weight: 600; }
+  .icon { width: 22px; height: 22px; flex: none; color: var(--accent); }
+  .center { max-width: 420px; margin: 12vh auto; text-align: center; padding: 0 20px; }
+  .center input { width: 100%; padding: 12px 16px; border-radius: 12px; border: 1px solid var(--line); font: inherit; background: var(--panel); color: var(--text); margin: 14px 0; }
+  .error { color: #ff453a; font-size: 14px; min-height: 20px; }
+  #viewer { position: fixed; inset: 0; background: #000; display: none; z-index: 10; }
+  #viewer.open { display: block; }
+  #viewer .stage { position: absolute; inset: 0; display: grid; place-items: center; }
+  #viewer img, #viewer video { max-width: 100%; max-height: 100%; object-fit: contain; }
+  #viewer .bar { position: absolute; left: 0; right: 0; top: 0; display: flex; gap: 8px; padding: 12px; padding-top: max(12px, env(safe-area-inset-top));
+                 background: linear-gradient(rgba(0,0,0,.6), transparent); color: #fff; align-items: center; }
+  #viewer .bar .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  #viewer .nav { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 48px; border-radius: 50%; border: 0;
+                 background: rgba(255,255,255,.15); color: #fff; font-size: 26px; cursor: pointer; }
+  #viewer .prev { left: 12px; } #viewer .next { right: 12px; }
+  #viewer .btn { background: rgba(255,255,255,.18); color: #fff; box-shadow: none; padding: 8px 14px; }
+  @media (min-width: 700px) { .grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); } }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 20px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="viewer"><div class="stage" id="stage"></div>
+  <div class="bar"><span class="title" id="v-title"></span><a class="btn" id="v-save"></a><button class="btn" id="v-close">✕</button></div>
+  <button class="nav prev" id="v-prev">‹</button><button class="nav next" id="v-next">›</button></div>
+<script>
+"use strict";
+const T = {
+  en: { shared: "Shared by {name}", until: "until {date}", all: "Download all", save: "Download", locked: "This link has a password",
+        password: "Password", open: "Open", wrong: "Wrong password", gone: "This link doesn't work anymore",
+        goneText: "It ended, or whoever shared it stopped it.", empty: "Nothing here", files: "{n} files", photos: "Photos" },
+  it: { shared: "Condiviso da {name}", until: "fino al {date}", all: "Scarica tutto", save: "Scarica", locked: "Questo link ha una password",
+        password: "Password", open: "Apri", wrong: "Password sbagliata", gone: "Questo link non funziona più",
+        goneText: "È scaduto, oppure chi l'ha condiviso l'ha fermato.", empty: "Qui non c'è niente", files: "{n} file", photos: "Foto" },
+  es: { shared: "Compartido por {name}", until: "hasta el {date}", all: "Descargar todo", save: "Descargar", locked: "Este enlace tiene contraseña",
+        password: "Contraseña", open: "Abrir", wrong: "Contraseña incorrecta", gone: "Este enlace ya no funciona",
+        goneText: "Ha caducado, o quien lo compartió lo ha detenido.", empty: "Aquí no hay nada", files: "{n} archivos", photos: "Fotos" },
+  fr: { shared: "Partagé par {name}", until: "jusqu'au {date}", all: "Tout télécharger", save: "Télécharger", locked: "Ce lien a un mot de passe",
+        password: "Mot de passe", open: "Ouvrir", wrong: "Mot de passe incorrect", gone: "Ce lien ne marche plus",
+        goneText: "Il a expiré, ou la personne qui l'a partagé l'a arrêté.", empty: "Rien ici", files: "{n} fichiers", photos: "Photos" },
+  de: { shared: "Geteilt von {name}", until: "bis {date}", all: "Alles herunterladen", save: "Herunterladen", locked: "Dieser Link hat ein Passwort",
+        password: "Passwort", open: "Öffnen", wrong: "Falsches Passwort", gone: "Dieser Link funktioniert nicht mehr",
+        goneText: "Er ist abgelaufen, oder wer ihn geteilt hat, hat ihn gestoppt.", empty: "Hier ist nichts", files: "{n} Dateien", photos: "Fotos" },
+};
+const LANG = (navigator.languages || [navigator.language || "en"]).map((l) => l.slice(0, 2)).find((l) => T[l]) || "en";
+document.documentElement.lang = LANG;
+const t = (key, vars = {}) => (T[LANG][key] || T.en[key]).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+const base = location.pathname.replace(/\/+$/, "");
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const size = (b) => { const u = ["B", "KB", "MB", "GB"]; let i = 0; while (b >= 1000 && i < 3) { b /= 1000; i++; } return `${b.toFixed(i ? 1 : 0)} ${u[i]}`; };
+const q = (o) => new URLSearchParams(o).toString();
+const ICON = { folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>',
+               file: '<path d="M7 3h6.5L19 8.5V19a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M13 3v6h6"/>' };
+const icon = (name) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "1.8"); s.classList.add("icon"); s.innerHTML = ICON[name]; return s; };
+let sub = "", media = [], at = 0;
+
+async function load() {
+  const res = await fetch(`${base}/api?${q({ p: sub })}`, { credentials: "same-origin" });
+  if (res.status === 401) return locked((await res.json()).title);
+  if (!res.ok) return gone();
+  draw(await res.json());
+}
+
+function gone() {
+  const box = el("div", "center");
+  box.append(el("h1", "", t("gone")), el("p", "sub", t("goneText")));
+  $("app").replaceChildren(box);
+}
+
+function locked(title) {
+  const box = el("div", "center");
+  const form = el("form");
+  const input = el("input");
+  input.type = "password"; input.placeholder = t("password"); input.autocomplete = "current-password";
+  const error = el("div", "error");
+  const go = el("button", "btn primary", t("open"));
+  form.append(input, error, go);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const res = await fetch(`${base}/unlock`, { method: "POST", body: new URLSearchParams({ password: input.value }), credentials: "same-origin" });
+    if (res.ok) return load();
+    error.textContent = res.status === 403 ? t("wrong") : (await res.json().catch(() => ({}))).detail || t("wrong");
+  };
+  box.append(el("h1", "", title || t("locked")), el("p", "sub", t("locked")), form);
+  $("app").replaceChildren(box);
+  input.focus();
+}
+
+function draw(data) {
+  document.title = data.title || "NAS Assistant";
+  const head = el("header");
+  const brand = el("div", "brand");
+  const logo = el("img"); logo.src = "/logo.svg"; logo.alt = "";
+  brand.append(logo, el("span", "", "NAS Assistant"));
+  const title = el("h1", "", data.title || t("photos"));
+  const all = el("a", "btn primary", t("all"));
+  all.href = `${base}/zip?${q({ p: sub })}`;
+  const facts = [data.owner ? t("shared", { name: data.owner }) : "", t("files", { n: data.files.length })];
+  if (data.expires) facts.push(t("until", { date: new Date(data.expires * 1000).toLocaleDateString(LANG, { day: "numeric", month: "long" }) }));
+  head.append(brand, title, all, el("div", "sub", facts.filter(Boolean).join(" · ")));
+  const main = el("main");
+  if (data.kind === "folder" && sub) {
+    const crumbs = el("div", "crumbs");
+    const parts = sub.split("/");
+    const top = el("a", "", data.title || "…"); top.onclick = () => { sub = ""; load(); };
+    crumbs.append(top);
+    parts.forEach((part, i) => {
+      crumbs.append(el("span", "", "›"));
+      const a = el("a", "", part); a.onclick = () => { sub = parts.slice(0, i + 1).join("/"); load(); };
+      crumbs.append(a);
+    });
+    main.append(crumbs);
+  }
+  media = data.files.filter((f) => f.kind === "image" || f.kind === "video");
+  if (media.length) {
+    const grid = el("div", "grid");
+    media.forEach((f, i) => {
+      const tile = el("div", "tile");
+      const img = el("img"); img.loading = "lazy"; img.alt = f.name;
+      img.src = `${base}/t/s?${q({ i: f.id, v: f.v })}`;
+      tile.append(img);
+      if (f.kind === "video") tile.append(el("span", "play"));
+      tile.onclick = () => show(i);
+      grid.append(tile);
+    });
+    main.append(grid);
+  }
+  const others = data.files.filter((f) => f.kind !== "image" && f.kind !== "video");
+  if (data.folders.length || others.length) {
+    const list = el("div", "list");
+    for (const name of data.folders) {
+      const row = el("div", "row folder");
+      row.append(icon("folder"), el("span", "name", name));
+      row.onclick = () => { sub = sub ? `${sub}/${name}` : name; load(); };
+      list.append(row);
+    }
+    for (const f of others) {
+      const row = el("div", "row");
+      const save = el("a", "btn", t("save")); save.href = `${base}/f?${q({ i: f.id, dl: 1 })}`;
+      row.append(icon("file"), el("span", "name", f.name), el("span", "size", size(f.size)), save);
+      list.append(row);
+    }
+    main.append(list);
+  }
+  if (!data.files.length && !data.folders.length) main.append(el("p", "sub", t("empty")));
+  $("app").replaceChildren(head, main, el("footer", "", "NAS Assistant"));
+}
+
+function show(i) {
+  at = (i + media.length) % media.length;
+  const f = media[at];
+  const stage = $("stage");
+  let node;
+  if (f.kind === "video") {
+    node = el("video"); node.controls = true; node.autoplay = true; node.playsInline = true;
+    node.src = `${base}/f?${q({ i: f.id })}`;
+    node.poster = `${base}/t/l?${q({ i: f.id, v: f.v })}`;
+  } else {
+    node = el("img"); node.alt = f.name;
+    node.src = `${base}/t/l?${q({ i: f.id, v: f.v })}`;  // a big picture every browser shows (iPhone photos are HEIC)
+  }
+  stage.replaceChildren(node);
+  $("v-title").textContent = f.name;
+  $("v-save").textContent = t("save");
+  $("v-save").href = `${base}/f?${q({ i: f.id, dl: 1 })}`;
+  $("viewer").classList.add("open");
+  $("v-prev").hidden = $("v-next").hidden = media.length < 2;
+}
+function close() { $("viewer").classList.remove("open"); $("stage").replaceChildren(); }
+$("v-close").onclick = close;
+$("v-prev").onclick = () => show(at - 1);
+$("v-next").onclick = () => show(at + 1);
+document.addEventListener("keydown", (e) => {
+  if (!$("viewer").classList.contains("open")) return;
+  if (e.key === "Escape") close(); else if (e.key === "ArrowLeft") show(at - 1); else if (e.key === "ArrowRight") show(at + 1);
+});
+let touchX = null;
+$("stage").addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+$("stage").addEventListener("touchend", (e) => {
+  if (touchX == null) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  if (Math.abs(dx) > 50) show(at + (dx < 0 ? 1 : -1));
+  touchX = null;
+});
+load();
+</script>
+</body>
+</html>

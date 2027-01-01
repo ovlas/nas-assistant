@@ -56,6 +56,7 @@ const ICON_PATHS = {
   haLogo: '<path d="M12 2.6 21 10.3V20a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 20v-9.7z" fill="#18BCF2" stroke="#18BCF2" stroke-width="1.6" stroke-linejoin="round"/><g stroke="#fff" stroke-width="1.35" fill="none" stroke-linecap="round"><path d="M12 21.6V10.6M12 17.2 8.9 14.1M12 14.9l3.1-3.1"/></g><g fill="#fff" stroke="none"><circle cx="12" cy="9.4" r="1.45"/><circle cx="8.1" cy="13.3" r="1.3"/><circle cx="15.9" cy="11" r="1.3"/></g>',
   tv: '<rect x="3" y="4.5" width="18" height="12.5" rx="2.5"/><path d="M8.5 20.5h7M12 17v3.5"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>',
   warn: '<path d="M12 3.5 21.5 20h-19z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/>',
   eject: '<path d="M12 4.5 4.5 13h15z"/><path d="M5 17.5h14"/>',
   album: '<rect x="3" y="7" width="14" height="13" rx="2.5"/><path d="M7 4h11.5A2.5 2.5 0 0 1 21 6.5V16"/><path d="M3.5 17l4-4 3 3 2-2 4 4"/>',
@@ -860,6 +861,7 @@ function drawPickingBar() {
     actions.append(
       action("pick-move", "move", t("pickMove"), openMovePicked),
       action("pick-collection", "album", t("pickCollection"), collectPicked),
+      action("pick-link", "link", t("linkShort"), linkPicked),
       action("pick-fav", "heart", t("kind_favorite"), favoritePicked),
       action("pick-trash", "trash", t("pickDelete"), trashChosen, "danger"));
   }
@@ -868,6 +870,16 @@ function drawPickingBar() {
 }
 
 const pickedItems = () => picking.items.filter((i) => picking.picked.has(i.path));
+
+// The photos (or files) picked, in one link; one folder alone is shared as a folder.
+function linkPicked() {
+  const chosen = pickedItems();
+  if (chosen.length === 1 && chosen[0].is_dir) return shareEntry(chosen[0]);
+  const files = chosen.filter((i) => !i.is_dir);
+  if (!files.length) return;
+  shareLink({ kind: "files", items: files.map((i) => ({ space: i.space || state.space, path: i.path })),
+    title: files.length === 1 ? files[0].name : "" });
+}
 
 function paintPicking() {
   if (!picking.on) return;
@@ -1357,15 +1369,16 @@ const APP_COLORS = {
   collections: "linear-gradient(135deg, #ffd60a, #ff9f0a)",
   immich: "linear-gradient(135deg, #fa2921, #ed79b5 40%, #ffb400 70%, #1e83f7)",
   computer: "linear-gradient(135deg, #8e8e93, #3a3a3c)",
+  links: "linear-gradient(135deg, #5ac8fa, #5e5ce6)",
 };
 
 async function renderHome() {
   const seq = renderSeq;
   let data, status;
   try {
-    [data, status, state.backup, state.devices, state.collections, state.immich] = await Promise.all(
+    [data, status, state.backup, state.devices, state.collections, state.immich, state.links] = await Promise.all(
       [api("api/home"), api("api/status"), api("api/backup"), api("api/devices"), api("api/collections"),
-        api("api/immich").catch(() => null)]);
+        api("api/immich").catch(() => null), api("api/links").catch(() => ({ links: [] }))]);
   } catch (err) {
     return stale(seq) || showEmpty(t("homeLoadError"), err.message);
   }
@@ -1384,6 +1397,7 @@ async function renderHome() {
     backupCard(state.backup),
     trashCard(data.trash),
     collectionsCard(state.collections.collections),
+    state.links.links.some((l) => l.alive) ? linksCard(state.links) : document.createDocumentFragment(),
     // With Immich on, the phone is backed up by the Immich app: the other ways are in Phone backup.
     state.immich && state.immich.active ? document.createDocumentFragment() : devicesCard(state.devices),
     favoritesCard(data.favorites),
@@ -1866,6 +1880,102 @@ function copyField(label, value) {
   return box;
 }
 
+// --- Share links: for someone without Home Assistant -----------------------------
+
+// what: {kind: "album", album, title} | {kind: "folder", space, path, title} | {kind: "files", items, title}
+function shareLink(what) {
+  const dialog = $("collection-dialog");
+  const days = el("select", "pick-field");
+  for (const [value, label] of [[1, "linkDay"], [7, "linkWeek"], [30, "linkMonth"], [0, "linkNever"]]) days.append(new Option(t(label), value));
+  days.value = "7";
+  const withPassword = el("input");
+  withPassword.type = "checkbox";
+  const check = el("label", "check-row");
+  check.append(withPassword, el("span", "", t("linkPassword")));
+  const password = el("input");
+  password.type = "text";
+  password.placeholder = t("linkPasswordField");
+  password.hidden = true;
+  password.autocomplete = "off";
+  withPassword.onchange = () => { password.hidden = !withPassword.checked; if (withPassword.checked) password.focus(); };
+  const daysRow = el("label", "link-days");
+  daysRow.append(el("span", "", t("linkLasts")), days);
+  const ok = el("button", "btn primary", t("linkMake"));
+  const cancel = el("button", "btn", t("cancel"));
+  cancel.onclick = () => dialog.close();
+  ok.onclick = async () => {
+    if (withPassword.checked && !password.value.trim()) return password.focus();
+    ok.disabled = true;
+    try {
+      const link = await api("api/links", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...what, days: Number(days.value), password: withPassword.checked ? password.value.trim() : "" }) });
+      linkMade(link, withPassword.checked ? password.value.trim() : "");
+    } catch (err) {
+      ok.disabled = false;
+      alert(err.message);
+    }
+  };
+  const actions = el("div", "dialog-actions");
+  actions.append(cancel, ok);
+  dialog.replaceChildren(el("h2", "", t("linkTitle", { name: what.title || t("linkThese") })),
+    el("p", "card-sub wrap", t("linkIntro")), daysRow, check, password, actions);
+  dialog.showModal();
+}
+
+function linkMade(link, password) {
+  const dialog = $("collection-dialog");
+  const actions = el("div", "dialog-actions");
+  const done = el("button", "btn", t("close"));
+  done.onclick = () => dialog.close();
+  if (navigator.share) {
+    const send = el("button", "btn primary", t("linkSend"));
+    send.onclick = () => navigator.share({ title: link.title || "NAS Assistant", url: link.url }).catch(() => {});
+    actions.append(done, send);
+  } else {
+    actions.append(done);
+  }
+  const notes = [link.expires ? t("linkUntil", { date: dayFmt.format(new Date(link.expires * 1000)) }) : t("linkForever")];
+  if (password) notes.push(t("linkWithPassword", { password }));
+  dialog.replaceChildren(el("h2", "", t("linkReady")), copyField(t("linkAddress"), link.url),
+    el("p", "card-sub wrap", notes.join(" ")),
+    link.outside ? document.createDocumentFragment() : el("p", "notice", t("linkHomeOnly")), actions);
+}
+
+const shortDay = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short" });
+
+function linksCard(info) {
+  const alive = info.links.filter((l) => l.alive);
+  const node = card("links-card", "link", APP_COLORS.links, t("linksTitle"), t("linkCount", { n: alive.length }));
+  const body = el("div", "card-body");
+  const list = el("div", "device-list");
+  body.append(list);
+  for (const link of alive.slice(0, 8)) {
+    const row = el("div", "device-row");
+    const text = el("div", "home-text");
+    const facts = [link.expires ? t("linkTill", { date: shortDay.format(new Date(link.expires * 1000)) }) : t("linkNoEnd"),
+      t("linkViews", { n: link.views })];
+    text.append(el("div", "home-name", link.title || t("linkThese")), el("div", "card-sub", facts.join(" · ")));
+    const copy = el("button", "icon-btn");
+    copy.title = t("copy");
+    copy.append(iconEl("copy"));
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(link.url); snack(t("linkCopied")); } catch { prompt(t("linkAddress"), link.url); }
+    };
+    const stop = el("button", "icon-btn danger-icon");
+    stop.title = t("linkStop");
+    stop.append(iconEl("close"));
+    stop.onclick = async () => {
+      if (!confirm(t("linkStopConfirm", { name: link.title || t("linkThese") }))) return;
+      await api(`api/links?${qs({ token: link.token })}`, { method: "DELETE" });
+      render();
+    };
+    row.append(iconEl(link.password ? "lock" : "link"), text, copy, stop);  // a padlock: it asks for a password
+    list.append(row);
+  }
+  node.append(body);
+  return node;
+}
+
 // --- Computers: the network drive at home, WebDAV from outside ------------------
 
 async function renderComputer(fresh) {
@@ -2303,7 +2413,9 @@ async function renderCollection() {
     try { await post("api/collections/rename", { id: col.id, name }); } catch (err) { alert(err.message); }
     render();
   };
-  crumbs.append(back, iconEl("right"), el("a", "", col.name), el("span", "crumb-gap"), rename);
+  const share = el("a", "", t("linkShort"));
+  share.onclick = () => shareLink({ kind: "album", album: col.id, title: col.name });
+  crumbs.append(back, iconEl("right"), el("a", "", col.name), el("span", "crumb-gap"), share, rename);
   if (col.mine || (state.user && state.user.is_admin)) {
     const del = el("a", "danger-link", t("deleteCollection"));
     del.onclick = async () => {
@@ -3263,6 +3375,7 @@ function openMenu(entry, rect) {
     const folder = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
     item("folder", t("showInFolder"), () => go(entry.space, "files", folder));
     item("download", t("download"), () => downloadItem(entry.path, entry.space));
+    item("link", t("linkShort"), () => shareEntry(entry));
     item("close", t("removeFromCollection"), async () => { await removeFromCollection(entry); render(); }, true);
     return placeMenu(menu, rect);
   }
@@ -3274,11 +3387,18 @@ function openMenu(entry, rect) {
   item("rename", t("rename"), () => renameItem(entry));
   item("move", t("moveTo"), () => openMoveDialog(entry));
   item("download", t(entry.is_dir ? "downloadZip" : "download"), () => downloadItem(entry.path));
+  item("link", t("linkShort"), () => shareEntry(entry));
   item("trash", t("moveToTrash"), async () => {
     await removeItem(entry.path);
     render();
   }, true);
   placeMenu(menu, rect);
+}
+
+function shareEntry(entry) {
+  const space = entry.space || state.space;
+  if (entry.is_dir) return shareLink({ kind: "folder", space, path: entry.path, title: entry.name });
+  shareLink({ kind: "files", items: [{ space, path: entry.path }], title: entry.name });
 }
 
 function placeMenu(menu, rect) {

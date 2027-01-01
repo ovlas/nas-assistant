@@ -22,8 +22,8 @@ def _folder() -> Path:
 
 
 def _files() -> List[Path]:
-    from . import devices, immich, shares  # they save through keep(): imported here, not at the top
-    return [immich.CONFIG_FILE, devices.DEVICES_FILE, shares.ACCOUNTS_FILE]
+    from . import devices, immich, links, shares  # they save through keep(): imported here, not at the top
+    return [immich.CONFIG_FILE, devices.DEVICES_FILE, shares.ACCOUNTS_FILE, links.FILE, links.SECRET_FILE]
 
 
 def _is_immich(path: Path) -> bool:

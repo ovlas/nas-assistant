@@ -110,6 +110,25 @@ failed. *Other files on the disk* are read only, so there you can only download.
 Whatever comes back from *Recently deleted*, with **Undo** or later, is again in the collections and favorites it
 was in, unless that collection has been deleted in the meantime.
 
+## Share a link
+
+For someone without Home Assistant (grandparents, a friend, a relative abroad): **Share a link** makes a secret
+address that opens a simple page in any browser, with no account and no app. They see the photos as a grid, open
+them one by one (swiping on a phone), watch the videos, and download a file or **Download all** as a .zip.
+
+- Where: on an album (**Share a link** at the top), in a file's or folder's **⋯** menu, and in **Select** for the
+  photos picked (in Photos, Family photos or a folder).
+- **Works for** 1 day, 7 days (the default), 30 days or with no end; optionally **Ask for a password** (give it
+  to them separately). After 10 wrong passwords in 10 minutes, that link waits.
+- The link shows only what was shared, looked up again every time with its maker's own rights: an album shows what is
+  in it now (a photo added later appears too); a folder shows its files and the folders inside, never anything above
+  it; picked photos only those. Nothing else of yours, or of anyone else, can be reached with it.
+- Photos are shown as big pictures every browser can display (iPhone HEIC too); downloads are the originals.
+- On the Home page, **Shared links** lists your active links with how many times each was opened, **copy** and
+  **stop** (whoever has a stopped link can't open it anymore). Each person sees and stops their own links.
+- The address is the **Public address** (`public_url`, e.g. a Cloudflare Tunnel host to port 8456) when set, so it
+  works anywhere; without it, the link works only on the home network, and the page says so.
+
 ## Watch on the TV
 
 Photos and videos can be shown on any TV or player Home Assistant knows (Chromecast / Google TV, Samsung, LG,

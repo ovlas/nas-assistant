@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import errno
+import hashlib
 import io
 import json
 import os
@@ -19,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlencode, quote
 
 from . import move as nas_move
+from . import links as share_links
 from . import alerts, albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, shares, storage, tv, webdav
 from .auth import User, admin_user, avatar, current_user
 from .kinds import media_kind
@@ -1376,6 +1378,110 @@ async def download_by_link(token: str, name: str, inline: bool = False):
     return StreamingResponse(downloads.zip_stream(files), media_type="application/zip",
                              headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
                                       **FILE_HEADERS})
+
+
+# --- Share links: for someone without Home Assistant (see links.py) -----------------------
+
+@app.post("/api/links")
+async def make_link(request: Request, user: User = Depends(current_user)):
+    """A link to photos, an album, a folder or a file, with a duration and maybe a password."""
+    data = await request.json()
+    try:
+        days = int(data.get("days", 7))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Invalid duration")
+    link = await run_in_threadpool(
+        share_links.create, user, str(data.get("kind", "")), str(data.get("title") or ""), days,
+        str(data.get("password") or ""), str(data.get("space") or ""), str(data.get("path") or ""),
+        str(data.get("album") or ""), data.get("items") if isinstance(data.get("items"), list) else None)
+    return {**link, "url": f"{PUBLIC_URL or LAN_IP_URL}/s/{link['token']}", "outside": bool(PUBLIC_URL)}
+
+
+@app.get("/api/links")
+async def my_links(user: User = Depends(current_user)):
+    base = PUBLIC_URL or LAN_IP_URL
+    return {"links": [{**l, "url": f"{base}/s/{l['token']}"} for l in share_links.mine(user)], "outside": bool(PUBLIC_URL)}
+
+
+@app.delete("/api/links")
+async def stop_link(token: str, user: User = Depends(current_user)):
+    share_links.stop(user, token)
+    return {"ok": True}
+
+
+SHARE_HTML = (WEB_DIR / "share.html").read_text()
+SHARE_HEADERS = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer",
+                 "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"}
+
+
+def _share_cookie(token: str) -> str:
+    return "nas_link_" + hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def _open_link(token: str, request: Request) -> dict:
+    link = share_links.get(token)
+    if not share_links.unlocked(token, link, request.cookies.get(_share_cookie(token))):
+        raise HTTPException(401, "This link has a password")
+    return link
+
+
+@app.get("/s/{token}", include_in_schema=False)
+async def share_page(token: str):
+    return HTMLResponse(SHARE_HTML, headers=SHARE_HEADERS)
+
+
+@app.get("/s/{token}/api", include_in_schema=False)
+async def share_listing(token: str, request: Request, p: str = ""):
+    link = share_links.get(token)
+    if not share_links.unlocked(token, link, request.cookies.get(_share_cookie(token))):
+        return JSONResponse({"locked": True, "title": link.get("title", "")}, status_code=401, headers=SHARE_HEADERS)
+    result = await run_in_threadpool(share_links.listing, token, link, p)
+    if not p:
+        await run_in_threadpool(share_links.seen, token)
+    return JSONResponse(result, headers=SHARE_HEADERS)
+
+
+@app.post("/s/{token}/unlock", include_in_schema=False)
+async def share_unlock(token: str, request: Request):
+    (password,) = await _fields(request, "password")
+    value = await run_in_threadpool(share_links.unlock, token, password)
+    response = JSONResponse({"ok": True}, headers=SHARE_HEADERS)
+    secure = request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
+    response.set_cookie(_share_cookie(token), value, path=f"/s/{token}", httponly=True, samesite="lax",
+                        secure=secure, max_age=30 * 86400)
+    return response
+
+
+@app.get("/s/{token}/t/{size}", include_in_schema=False)
+async def share_thumb(token: str, size: str, i: str, request: Request):
+    link = _open_link(token, request)
+    src = await run_in_threadpool(share_links.file, token, link, i)
+    out = media.thumb_path(src, size)
+    if not out.exists():
+        async with _thumb_slots:
+            await run_in_threadpool(media.make_thumbnail, src, size, out)
+    return FileResponse(out, media_type="image/webp", headers={**SHARE_HEADERS, "Cache-Control": "private, max-age=86400"})
+
+
+@app.api_route("/s/{token}/f", methods=["GET", "HEAD"], include_in_schema=False)
+async def share_file(token: str, i: str, request: Request, dl: int = 0):
+    link = _open_link(token, request)
+    src = await run_in_threadpool(share_links.file, token, link, i)
+    response = file_response(src, inline=not dl)
+    response.headers.update({k: v for k, v in SHARE_HEADERS.items() if k != "X-Frame-Options"})
+    return response
+
+
+@app.get("/s/{token}/zip", include_in_schema=False)
+async def share_zip(token: str, request: Request, p: str = ""):
+    link = _open_link(token, request)
+    files = await run_in_threadpool(share_links.all_files, token, link, p)
+    if not files:
+        raise HTTPException(404, "File not found")
+    name = f"{link.get('title') or 'NAS Assistant'}.zip"
+    return StreamingResponse(downloads.zip_stream(files), media_type="application/zip",
+                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}",
+                                      **FILE_HEADERS, **SHARE_HEADERS})
 
 
 @app.delete("/api/files")
