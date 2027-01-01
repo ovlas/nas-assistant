@@ -274,6 +274,10 @@ shows, or a file name, also outside the Immich folder) and a row of the people i
 their photos; name a person or hide them (their photos stay). It's the same as in the Immich app, without opening
 it, and each person sees only their own photos and people. Accounts linked before 1.2.30 link once more to show
 people (it makes a new Immich password, as above); search works right away.
+Two faces that are the same person become one: on a person, **Merge with…** and pick the other faces; or give
+a face a name someone already has, and NAS Assistant asks whether it is the same person (**Yes, merge them** /
+**No, someone else**). All the photos stay, in Immich too. Accounts linked before merging was possible link once
+more the first time.
 
 **How it works.** Everything Immich keeps is in the hidden `.immich` folder at the top of the NAS disk, and only
 that folder is given to Immich (its `localdisks` option): the rest of the disk stays out of its sight. Immich's

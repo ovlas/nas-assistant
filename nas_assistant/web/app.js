@@ -33,6 +33,7 @@ const ICON_PATHS = {
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   person: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+  merge: '<path d="M6 3.5v4.5a6 6 0 0 0 6 6h6.5M15 10.5l3.5 3.5-3.5 3.5M18 3.5v4.5a6 6 0 0 1-2 4.5"/>',
   hide: '<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 4l16 16"/>',
   blank: '',
   sort: '<path d="M7 4.5v15M3.5 16 7 19.5l3.5-3.5M14 6.5h6.5M14 11h4.5M14 15.5h2.5"/>',
@@ -453,6 +454,88 @@ async function discoverBar(seq) {
   $("gallery").prepend(bar);
 }
 
+// A question with two answers of its own ("Yes, merge them" / "No, someone else"): true, false,
+// or null if closed without answering.
+function choose(message, yes, no) {
+  return new Promise((resolve) => {
+    const dialog = el("dialog", "choose-dialog");
+    dialog.append(el("p", "", message));
+    const actions = el("div", "dialog-actions");
+    const noBtn = el("button", "btn", no);
+    const yesBtn = el("button", "btn primary", yes);
+    let answer = null;
+    noBtn.onclick = () => { answer = false; dialog.close(); };
+    yesBtn.onclick = () => { answer = true; dialog.close(); };
+    actions.append(noBtn, yesBtn);
+    dialog.append(actions);
+    dialog.addEventListener("close", () => { dialog.remove(); resolve(answer); });
+    document.body.append(dialog);
+    dialog.showModal();
+    yesBtn.focus();
+  });
+}
+
+// People calls that need a right an older Immich key lacks (merging): link once, then again.
+async function withPeopleLink(call) {
+  try {
+    return await call();
+  } catch (err) {
+    if (err.detail !== PEOPLE_LINK_NEEDED || !confirm(t("peopleLinkConfirm"))) throw err;
+    await post("api/immich/link", {});
+    if (state.immich) state.immich.can_delete = true;
+    return call();
+  }
+}
+
+// The other faces, to pick the ones that are this same person.
+async function mergePicker(find) {
+  let info;
+  try { info = await api("api/immich/discover"); } catch (err) { return alert(err.message); }
+  const others = (info.people || []).filter((p) => p.id !== find.id);
+  const name = find.name || t("personUnnamed");
+  const dialog = el("dialog", "move-dialog merge-dialog");
+  dialog.append(el("h2", "", t("personMergeTitle", { name })));
+  if (!others.length) {
+    dialog.append(el("p", "", t("personMergeNone")));
+  } else {
+    dialog.append(el("p", "card-sub merge-text", t("personMergeText")));
+  }
+  const grid = el("div", "merge-grid");
+  const picked = new Set();
+  const actions = el("div", "dialog-actions");
+  const cancel = el("button", "btn", t("cancel"));
+  const go = el("button", "btn primary", t("personMergeButton"));
+  go.disabled = true;
+  for (const person of others) {
+    const chip = personChip(person);
+    chip.classList.add("pickable");
+    chip.onclick = () => {
+      if (picked.has(person.id)) picked.delete(person.id); else picked.add(person.id);
+      chip.classList.toggle("picked", picked.has(person.id));
+      go.disabled = !picked.size;
+    };
+    grid.append(chip);
+  }
+  cancel.onclick = () => dialog.close();
+  go.onclick = async () => {
+    if (!confirm(t("personMergeConfirm", { name }))) return;
+    go.disabled = true;
+    let done;
+    try { done = await withPeopleLink(() => post(`api/immich/people/${find.id}/merge`, { ids: [...picked].join(",") })); }
+    catch (err) { go.disabled = false; return alert(err.message); }
+    dialog.close();
+    find.name = done.person.name || find.name;
+    snack(t("personMerged", { name: find.name || t("personUnnamed") }));
+    render();
+  };
+  actions.append(cancel);
+  if (others.length) actions.append(go);
+  dialog.append(grid, actions);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function personChip(person) {
   const chip = el("button", "person");
   const face = el("span", "person-face");
@@ -488,10 +571,30 @@ async function renderFound() {
     rename.onclick = async () => {
       const name = prompt(t("personNamePrompt"), find.name || "");
       if (name === null || name.trim() === (find.name || "")) return;
+      // Someone already has that name: maybe it's the same person, seen as two faces.
+      let same = null;
+      if (name.trim()) {
+        try { same = (await api(`api/immich/people/named?${qs({ name: name.trim(), except_id: find.id })}`)).person; }
+        catch { same = null; }
+      }
+      if (same) {
+        const answer = await choose(t("personSameQuestion", { name: same.name }), t("personSameYes"), t("personSameNo"));
+        if (answer === null) return;
+        if (answer) {
+          try { await withPeopleLink(() => post(`api/immich/people/${same.id}/merge`, { ids: find.id })); }
+          catch (err) { return alert(err.message); }
+          state.find = { type: "person", id: same.id, name: same.name };
+          snack(t("personMerged", { name: same.name }));
+          return render();
+        }
+      }
       try { await post(`api/immich/people/${find.id}`, { name: name.trim() }); } catch (err) { return alert(err.message); }
       find.name = name.trim();
       render();
     };
+    const merge = el("button", "chip");
+    merge.append(iconEl("merge"), el("span", "", t("personMerge")));
+    merge.onclick = () => mergePicker(find);
     const hide = el("button", "chip");
     hide.append(iconEl("hide"), el("span", "", t("personHide")));
     hide.onclick = async () => {
@@ -500,7 +603,7 @@ async function renderFound() {
       state.find = null;
       render();
     };
-    chips.append(rename, hide);
+    chips.append(rename, merge, hide);
   }
   let data;
   try {
