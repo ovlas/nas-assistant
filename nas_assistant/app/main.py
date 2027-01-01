@@ -527,6 +527,12 @@ async def backup_now(user: User = Depends(admin_user)):
     return {"ok": True}
 
 
+@app.post("/api/backup/verify")
+async def backup_verify(user: User = Depends(admin_user)):
+    """Read some files back from the backup disk and compare them with the originals, now."""
+    return await run_in_threadpool(backup.verify)
+
+
 @app.get("/api/avatar")
 async def user_avatar(user: User = Depends(current_user)):
     """The user's picture from their Home Assistant person, if they have one."""

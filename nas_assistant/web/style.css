@@ -392,6 +392,8 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
 .alerts-card .card-sub { white-space: normal; }
 .alerts-card .card-head { flex-wrap: nowrap; }
 .alerts-card .card-titles { flex: 1; min-width: 0; }
+.backup-verified { display: flex; align-items: center; gap: 8px; color: #30d158; font-weight: 600; margin: 4px 0 10px; }
+.backup-verified i { width: 20px; height: 20px; flex: none; }
 .phone-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; }
 .phone-alert-name { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
 .phone-alert-name input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }

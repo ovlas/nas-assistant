@@ -11,9 +11,11 @@ disk is never formatted.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import random
 import shutil
 import stat
 import threading
@@ -232,6 +234,69 @@ def run() -> dict:
     return result
 
 
+# --- The check: is the copy really good? ---------------------------------------------------------
+# After each good backup some files picked at random are read back from the backup disk and
+# compared with the originals, byte for byte (SHA-256). A copy that differs is copied again.
+CHECK_FILES = 20
+CHECK_BYTES = 2 * 1024 ** 3     # at most this much read per check (twice: copy and original)
+CHECK_MAX_FILE = 1024 ** 3      # a huge video is left for another time
+
+
+def _digest(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(CHUNK), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify(count: int = CHECK_FILES, rng: Optional[random.Random] = None) -> dict:
+    """Compare some files of the copy with the originals. Blocking: call it from a worker thread.
+    Only files unchanged since they were copied count (else a difference is just a newer original)."""
+    if STATE != "mounted" or disks.state() != "mounted":
+        raise HTTPException(503, "Backup disk not available")
+    if not _lock.acquire(blocking=False):
+        raise HTTPException(409, "A backup is already running")
+    result = {"at": int(time.time()), "files": 0, "bytes": 0, "bad": [], "repaired": 0}
+    try:
+        backed = [(rel, info) for rel, info in _scan(CURRENT).items() if 0 < info[0] <= CHECK_MAX_FILE]
+        (rng or random).shuffle(backed)
+        for rel, (size, mtime) in backed:
+            if result["files"] >= count or result["bytes"] + size > CHECK_BYTES:
+                break
+            src = _source_path(rel)
+            try:
+                st = src.stat()
+                if st.st_size != size or abs(st.st_mtime - mtime) > 2:
+                    continue  # changed since the backup: the next one copies it
+                same = _digest(CURRENT / rel) == _digest(src)
+            except OSError:
+                continue
+            result["files"] += 1
+            result["bytes"] += size
+            if not same:
+                result["bad"].append(rel)
+                try:
+                    _copy(rel, [0], 0)  # the copy is wrong: copy it again
+                    result["repaired"] += 1
+                except OSError as err:
+                    log.warning("Backup check: can't copy %s again: %s", rel, err)
+        result["ok"] = not result["bad"]
+    finally:
+        _lock.release()
+    data = _load()
+    data["verified"] = result
+    _save(data)
+    if result["bad"]:
+        log.warning("Backup check: %d of %d files differed from the originals: %s",
+                    len(result["bad"]), result["files"], result["bad"][:5])
+        alerts.run_soon(alerts.raise_alert("backup_broken", "backup_broken", n=len(result["bad"]), total=result["files"]))
+    else:
+        log.info("Backup check: %d files read back, all the same as the originals", result["files"])
+        alerts.run_soon(alerts.clear("backup_broken"))
+    return result
+
+
 def status() -> dict:
     data = _load()
     info = {
@@ -241,6 +306,7 @@ def status() -> dict:
         "percent": _progress["percent"],
         "last": data.get("last"),
         "last_ok": data.get("last_ok"),
+        "verified": data.get("verified"),
         "next": int(next_run().timestamp()) if STATE == "mounted" else None,
         "time": AT,
         "keep_days": KEEP_DAYS,
@@ -264,9 +330,15 @@ async def start() -> bool:
 
 async def _run_logged() -> None:
     try:
-        await run_in_threadpool(run)
+        result = await run_in_threadpool(run)
     except HTTPException as err:
         log.warning("Backup not started: %s", err.detail)
+        return
+    if result.get("ok"):
+        try:
+            await run_in_threadpool(verify)
+        except HTTPException as err:
+            log.info("Backup check not done: %s", err.detail)
 
 
 LATE_DAYS = 3

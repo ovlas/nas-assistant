@@ -232,6 +232,12 @@ Backup card unlocks:
 - The latest copy of everything is in `NAS Assistant Backup/current/`, readable on any computer.
 - The backup disk is used as is and never formatted: nothing outside its `NAS Assistant Backup` folder is touched.
 - Administrators can start a backup at any time with **Back up now**.
+- **The backup is checked**: after every good backup, 20 files picked at random (at most 2 GB) are read back from the
+  backup disk and compared byte for byte with the originals. The Backup card says "Checked … : 20 files read back, the
+  same as the originals". A copy that differs (a backup disk starting to fail: the nightly backup can't see it, as size
+  and date are the same) is copied again, and an alert goes to the phones. **Check the backup now** does it at once.
+- If a backup fails, the backup disk isn't connected at night, or none has worked for 3 days, an alert goes to the
+  phones (see *Alerts on the phone*).
 
 Not copied: thumbnails (rebuilt automatically), Recently deleted, uploads still in progress.
 Use two different physical disks: two partitions of the same disk don't protect from a disk failure.

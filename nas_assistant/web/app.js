@@ -2022,6 +2022,15 @@ function backupCard(info) {
     el("li", "", t("backupKeep", { n: info.keep_days })),
   );
   body.append(facts);
+  // The check after each backup: some files read back and compared with the originals.
+  const v = info.verified;
+  if (v && v.files && v.ok) {
+    const line = el("div", "backup-verified");
+    line.append(iconEl("check"), el("span", "", t("backupVerified", { when: when(v.at), n: v.files })));
+    body.append(line);
+  } else if (v && v.bad && v.bad.length) {
+    body.append(el("p", "notice", t("backupVerifyBad", { n: v.bad.length, total: v.files })));
+  }
   if (info.last && !info.last.ok && info.last.message) body.append(el("p", "notice", info.last.message));
   if (info.same_disk) body.append(el("p", "notice", t("backupSameDisk")));
   if (admin) {
@@ -2033,6 +2042,16 @@ function backupCard(info) {
       setTimeout(refreshBackup, 800);
     };
     body.append(now);
+    if (info.last_ok && !info.running) {
+      const check = el("button", "btn link subtle", t("backupVerifyNow"));
+      check.onclick = async () => {
+        check.disabled = true;
+        check.textContent = t("backupVerifying");
+        try { await post("api/backup/verify", {}); } catch (err) { alert(err.message); }
+        refreshBackup();
+      };
+      body.append(check);
+    }
   }
   node.append(body);
   clearTimeout(backupPoll);

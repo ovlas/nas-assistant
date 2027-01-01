@@ -23,7 +23,7 @@ log = logging.getLogger("uvicorn.error")
 
 FILE = Path(os.environ.get("NAS_ALERTS_FILE", "/data/alerts.json"))
 LEVELS = {"disk_failing": "danger", "disk_warning": "warning", "backup_failed": "danger",
-          "backup_late": "warning", "backup_missing": "warning", "test": "info"}
+          "backup_late": "warning", "backup_missing": "warning", "backup_broken": "danger", "test": "info"}
 
 TEXTS = {
     "disk_failing": {
@@ -56,6 +56,12 @@ TEXTS = {
         "es": "El disco de copia no está conectado: la copia de esta noche no se ha hecho. Vuelve a conectarlo.",
         "fr": "Le disque de sauvegarde n'est pas branché : la sauvegarde de cette nuit n'a pas pu se faire. Rebranchez-le.",
         "de": "Die Backup-Festplatte ist nicht angeschlossen: das Backup heute Nacht lief nicht. Schließe sie wieder an."},
+    "backup_broken": {
+        "en": "The backup check found {n} of {total} files different from the originals: they were copied again, but the backup disk may be failing. See NAS Assistant → Disks.",
+        "it": "Il controllo del backup ha trovato {n} file su {total} diversi dagli originali: sono stati ricopiati, ma il disco di backup potrebbe avere problemi. Guarda NAS Assistant → Dischi.",
+        "es": "La comprobación de la copia encontró {n} de {total} archivos distintos de los originales: se han copiado otra vez, pero el disco de copia podría fallar. Mira NAS Assistant → Discos.",
+        "fr": "La vérification de la sauvegarde a trouvé {n} fichiers sur {total} différents des originaux : ils ont été recopiés, mais le disque de sauvegarde pourrait avoir un problème. Voir NAS Assistant → Disques.",
+        "de": "Die Backup-Prüfung fand {n} von {total} Dateien, die vom Original abweichen: sie wurden neu kopiert, aber die Backup-Festplatte könnte Probleme haben. Siehe NAS Assistant → Festplatten."},
     "test": {
         "en": "Test: alerts from NAS Assistant arrive on this phone.",
         "it": "Prova: gli avvisi di NAS Assistant arrivano su questo telefono.",

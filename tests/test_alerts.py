@@ -89,3 +89,51 @@ def test_a_tap_opens_nas_assistant(ha, monkeypatch):
     body = next(b for m, p, b in ha if p.startswith("/services/notify/"))
     assert body["data"]["url"] == "/hassio/ingress/e290d85b_nas_assistant"
     assert body["data"]["push"] == {"interruption-level": "time-sensitive"}
+
+
+@pytest.fixture
+def backup_disk(tmp_path, monkeypatch, ha):
+    """A NAS disk with a few files, backed up once to a backup disk."""
+    from nas_assistant.app import disks
+    nas, bak = tmp_path / "nas", tmp_path / "backup"
+    (nas / "users/alice1").mkdir(parents=True)
+    for i in range(5):
+        (nas / f"users/alice1/f{i}.txt").write_bytes(f"file {i}".encode() * 100)
+    folder = bak / "NAS Assistant Backup"
+    monkeypatch.setattr(disks, "NAS_ROOT", nas)
+    monkeypatch.setattr(backup, "STATE", "mounted")
+    monkeypatch.setattr(backup, "ROOT", bak)
+    monkeypatch.setattr(backup, "FOLDER", folder)
+    monkeypatch.setattr(backup, "CURRENT", folder / "current")
+    monkeypatch.setattr(backup, "VERSIONS", folder / "versions")
+    monkeypatch.setattr(backup, "STATUS_FILE", tmp_path / "backup.json")
+    monkeypatch.setattr(backup, "_sources", lambda: [("", nas)])
+    assert backup.run()["ok"]
+    return nas, folder / "current"
+
+
+def test_the_backup_check_reads_the_copy_back(backup_disk):
+    nas, current = backup_disk
+    result = backup.verify()
+    assert result["ok"] and result["files"] == 5 and not result["bad"]
+    assert backup.status()["verified"]["files"] == 5
+
+
+def test_a_damaged_copy_is_found_and_copied_again(backup_disk):
+    import os
+    nas, current = backup_disk
+    bad = current / "users/alice1/f3.txt"
+    st = bad.stat()
+    bad.write_bytes(b"X" * st.st_size)              # same size, same date: a nightly backup wouldn't notice
+    os.utime(bad, (st.st_atime, st.st_mtime))
+    result = backup.verify()
+    assert result["bad"] == ["users/alice1/f3.txt"] and result["repaired"] == 1
+    assert bad.read_bytes() == (nas / "users/alice1/f3.txt").read_bytes()
+    assert backup.verify()["ok"]
+
+
+def test_a_file_changed_since_the_backup_is_not_a_fault(backup_disk):
+    nas, current = backup_disk
+    (nas / "users/alice1/f1.txt").write_bytes(b"newer")
+    result = backup.verify()
+    assert result["ok"] and result["files"] == 4
