@@ -38,12 +38,16 @@ ROLES = {
                os.environ.get("NAS_BACKUP_STATE", "none"), os.environ.get("NAS_BACKUP_FSTYPE", "")),
     "storage": ("storage_device", os.environ.get("NAS_STORAGE_DEVICE", ""),
                 os.environ.get("NAS_STORAGE_STATE", "none"), os.environ.get("NAS_STORAGE_FSTYPE", "")),
+    # The disk the NAS is moving to (move.py), while it is copied.
+    "move": ("move_device", os.environ.get("NAS_MOVE_DEVICE", ""),
+             os.environ.get("NAS_MOVE_STATE", "none"), os.environ.get("NAS_MOVE_FSTYPE", "")),
 }
 BACKUP_FSTYPE = ROLES["backup"][3]
 BY_ID = Path(os.environ.get("NAS_BY_ID_DIR", "/dev/disk/by-id"))
-INIT_LABELS = {"nas": "NAS", "backup": "NAS Backup", "storage": "NAS Storage"}
+INIT_LABELS = {"nas": "NAS", "backup": "NAS Backup", "storage": "NAS Storage", "move": "NAS"}
 MOUNTS = {"backup": Path(os.environ.get("NAS_BACKUP_ROOT", "/backup")),
-          "storage": Path(os.environ.get("NAS_STORAGE_ROOT", "/storage"))}
+          "storage": Path(os.environ.get("NAS_STORAGE_ROOT", "/storage")),
+          "move": Path(os.environ.get("NAS_MOVE_ROOT", "/move"))}
 # Device node -> by-id name, refreshed by the plug-and-play watcher: needed to remember a
 # disk after it was unplugged, when its by-id link no longer exists.
 _known_ids: Dict[str, str] = {}
@@ -164,7 +168,8 @@ def overview(include_system: bool = False) -> List[dict]:
         if dev.get("type") != "disk" or name.startswith(disks.SKIP_NAMES) or "boot" in name:
             continue
         backup_device, storage_device = ROLES["backup"][1], ROLES["storage"][1]  # current, after an eject too
-        in_use = (NAS_DEVICE, backup_device, storage_device)
+        move_device = ROLES["move"][1]
+        in_use = (NAS_DEVICE, backup_device, storage_device, move_device)
         accessible = disks._readable(dev["path"]) if dev["path"] in in_use else None
         nodes = [c for c in dev.get("children") or [] if c.get("type") == "part"] or [dev]
         is_system = disks._is_system_disk(dev, system)
@@ -176,7 +181,8 @@ def overview(include_system: bool = False) -> List[dict]:
                 disks._probe(node)
             role = ("system" if is_system else "nas" if node["path"] == NAS_DEVICE
                     else "backup" if node["path"] == backup_device
-                    else "storage" if node["path"] == storage_device else "free")
+                    else "storage" if node["path"] == storage_device
+                    else "move" if move_device and node["path"] == move_device else "free")
             fstype = node.get("fstype") or (ROLES[role][3] if role in ROLES else "")
             parts.append({
                 "path": node["path"],
@@ -275,12 +281,37 @@ async def allow_health() -> List[str]:
     return wanted
 
 
+def free_partition(device_id: str) -> Optional[dict]:
+    """A partition (or whole disk) nobody uses, that may become the NAS's new disk: never the
+    system disk, the NAS disk itself or another partition of it, or a small service partition."""
+    for disk in overview():
+        if disk["system"]:
+            continue
+        for part in disk["partitions"]:
+            if part["id"] == device_id and part["role"] == "free" and not part["service"] \
+                    and not part["same_disk_as_nas"]:
+                return {**part, "name": disk["model"]}
+    return None
+
+
+def nas_name() -> str:
+    for disk in overview():
+        if any(p["role"] == "nas" for p in disk["partitions"]):
+            return disk["model"]
+    return ""
+
+
 async def set_role(device_id: str, role: Optional[str]) -> None:
     """Give a disk the backup or storage role, move it from one role to the other,
     or (role None) stop using it. Role "nas" makes it the NAS disk, only while there is no
     working one (to swap disks). Nothing on the disk is erased. Restarts to apply."""
-    if role not in (None, "nas", *ROLES):
+    if role not in (None, "nas", *ROLES) or role == "move":  # moving the NAS goes through move.py
         raise HTTPException(400, "Unknown role")
+    _not_moving()
+    from . import move
+    if role == "storage" and move.is_moved_from(device_id):
+        # Its files are the NAS's own, copied: as extra storage they would all show twice.
+        raise HTTPException(409, "This is the old NAS disk, with all its files: erase it first")
     if role == "nas" and disks.state() == "mounted":
         raise HTTPException(409, "The NAS disk is already configured")
     by_id = _by_id()
@@ -357,10 +388,18 @@ async def reactivate() -> None:
     asyncio.get_running_loop().create_task(_restart_soon())
 
 
+def _not_moving() -> None:
+    from . import move
+    data = move.load()
+    if data.get("phase") in move.BUSY or data.get("erase"):
+        raise HTTPException(409, "The NAS is moving to another disk: wait for it to finish")
+
+
 async def eject(role: str) -> None:
     """Safely eject a disk: finish writes, unmount it. The backup and extra-storage disks also
     lose their role, remembered to put them back in one tap when plugged in again; the NAS
     disk pauses the NAS until it is reactivated."""
+    _not_moving()
     if role == "nas":
         # The TV media server and the network drive pause on their own: they keep files open on the disk.
         await dlna.halt()

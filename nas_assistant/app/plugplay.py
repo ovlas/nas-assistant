@@ -140,6 +140,10 @@ async def _unplugged() -> None:
             subprocess.run(["umount", "-l", str(diskadmin.MOUNTS[role])], capture_output=True)
             device_id = diskadmin._known_ids.get(device, "")
             diskadmin.ROLES[role] = (option, "", "none", "")
+            if role == "move":
+                # The NAS was moving to it: the copy stops, the NAS goes on from its disk (move.py).
+                await _release(option)
+                continue
             if role == "backup":
                 backup.STATE = "none"
             else:
@@ -270,7 +274,7 @@ def remember_current() -> None:
     known = _known()
     in_use = {diskadmin.NAS_DEVICE: "nas"} if disks.state() == "mounted" and diskadmin.NAS_DEVICE else {}
     for role, (_, device, state, _) in diskadmin.ROLES.items():
-        if device and state == "mounted":
+        if device and state == "mounted" and role != "move":  # a disk being moved to has no role yet
             in_use[device] = role
     links = [(str(p), os.path.realpath(p)) for p in diskadmin.BY_ID.glob("*")] if diskadmin.BY_ID.is_dir() else []
     for link, real in links:
@@ -314,6 +318,21 @@ def away() -> List[dict]:
         name_id = sorted(entry["ids"], key=lambda i: not os.path.basename(i).startswith("ata-"))[0]
         result.append({"id": group, "name": _label(name_id), "role": entry["role"], "at": entry["at"]})
     return sorted(result, key=lambda d: -d["at"])
+
+
+def forget_known(device_id: str) -> None:
+    """A disk that had a role here but must not take it back on its own: the disk the NAS moved
+    away from (move.py), whose files are all on the new NAS disk."""
+    base = _base(os.path.basename(device_id))
+    known = {k: v for k, v in _known().items()
+             if _base(os.path.basename(k)) != base and v.get("group") != base and _base(os.path.basename(v.get("group", ""))) != base}
+    try:
+        KNOWN_FILE.write_text(json.dumps(known))
+    except OSError:
+        pass
+    ejected = diskadmin._ejected()
+    if any(_base(os.path.basename(k)) == base for k in ejected):
+        diskadmin._save_ejected({k: v for k, v in ejected.items() if _base(os.path.basename(k)) != base})
 
 
 def forget_new(device_id: str) -> None:

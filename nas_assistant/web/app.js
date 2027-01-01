@@ -2416,27 +2416,31 @@ function collectionsCard(list) {
 
 // --- Disks (administrators) -----------------------------------------------------
 
-const ROLE_LABELS = { nas: "roleNas", backup: "roleBackup", storage: "roleStorage", system: "roleSystem", free: "roleFree" };
+const ROLE_LABELS = { nas: "roleNas", backup: "roleBackup", storage: "roleStorage", system: "roleSystem", free: "roleFree",
+  move: "roleMove" };
+const MOVING = ["waiting", "copying", "final", "switching", "switched"];
 
 let disksPoll;
 
 async function renderDisks() {
   setHeader(t("disksTitle"), t("disksSub"));
   const seq = renderSeq;
-  let info;
+  let info, moving;
   try {
-    info = await api("api/disks/overview");
+    [info, moving] = await Promise.all([api("api/disks/overview"), api("api/disks/move").catch(() => ({ phase: null }))]);
   } catch (err) {
     return stale(seq) || showEmpty(t("disksLoadError"), err.message);
   }
   if (stale(seq)) return;
   const page = $("disks");
+  info.moving = MOVING.includes(moving.phase) || !!moving.erase;
+  if (moving.phase) page.append(moveCard(moving, info, seq));
   const taken = (role) => info.disks.some((d) => d.partitions.some((p) => p.role === role));
   // No backup disk and nothing to choose yet: say what to do, and show the disk as soon as it is plugged in.
   const choosable = (i) => i.disks.reduce((n, d) => n + d.partitions.filter((p) => p.id && (!p.role || p.role === "free")
     && !p.service && !p.same_disk_as_nas).length, 0);
   clearTimeout(disksPoll);
-  if (!taken("backup") && !choosable(info)) {
+  if (!taken("backup") && !choosable(info) && !moving.phase) {
     page.append(el("p", "notice", t("plugBackupDisk")));
     const look = async () => {
       if (state.view !== "disks" || stale(seq)) return;
@@ -2447,6 +2451,8 @@ async function renderDisks() {
     };
     disksPoll = setTimeout(look, 5000);
   }
+  const nasPart = info.disks.flatMap((d) => d.partitions).find((p) => p.role === "nas");
+  info.nasUsed = nasPart && nasPart.usage ? nasPart.usage.used : 0;
   for (const disk of info.disks) page.append(diskCard(disk, info, { backup: taken("backup"), storage: taken("storage") }));
   for (const disk of info.away || []) page.append(awayCard(disk));
   const checkNow = el("button", "btn link subtle", t("healthCheckNow"));
@@ -2593,6 +2599,16 @@ function diskCard(disk, info, taken) {
       stop.onclick = () => diskAction(t(part.role === "backup" ? "confirmStopBackup" : "confirmStopStorage"),
         () => setRole(part.id, "none"));
       actions.append(stop);
+    } else if (part.role === "move") {
+      if (info.moving) row.append(el("div", "card-sub", t("moveRoleText")));
+      if (part.state === "uninitialized") {
+        row.append(el("p", "notice", t("needsInit", { fs: FS_NAMES[part.fstype] || part.fstype || t("fsNone") })));
+        const init = el("button", "btn danger", t("initialize"));
+        init.onclick = () => askInitialize(disk, part);
+        actions.append(init);
+      }
+    } else if (info.moving && part.role === "free") {
+      row.append(el("div", "card-sub", t("moveBusy")));
     } else if (part.service) {
       row.append(el("div", "card-sub", t("servicePartition")));
     } else if (part.same_disk_as_nas && info.nas !== "mounted" && part.id) {
@@ -2626,7 +2642,17 @@ function diskCard(disk, info, taken) {
         more.onclick = () => diskAction(t("confirmUseStorage", { name: disk.model }), () => setRole(part.id, "storage"));
         actions.append(more);
       }
+      // A bigger disk: everything on the NAS moves there, and it becomes the NAS disk.
+      if (!noNas) {
+        const big = !info.nasUsed || !part.size || part.size >= info.nasUsed * 1.03;
+        const here = el("button", "btn", t("moveHere"));
+        here.disabled = !big;
+        here.onclick = () => askMove(disk, part);
+        actions.append(here);
+        if (!big) row.append(el("div", "card-sub", t("moveTooSmall", { size: formatSize(info.nasUsed) })));
+      }
       if (!taken.backup && !taken.storage && !noNas) row.append(el("div", "card-sub", t("chooseRole")));
+      if (!noNas) row.append(el("div", "card-sub", t("chooseRoleMove")));
     }
     if (actions.children.length) row.append(actions);
     body.append(row);
@@ -2663,6 +2689,109 @@ async function diskAction(question, action) {
   for (let i = 0; i < 60; i++) {
     try { await api("api/status"); return location.reload(); } catch { await sleep(2000); }
   }
+}
+
+function askMove(disk, part) {
+  const name = part.size ? `${disk.model} (${formatSize(part.size)})` : disk.model;
+  diskAction(t("confirmMove", { name }), () => post("api/disks/move", { id: part.id }));
+}
+
+// The move, from start to end, on top of the Disks page.
+function moveCard(m, info, seq) {
+  const node = el("section", "card move-card");
+  const head = el("header", "card-head");
+  const appIcon = el("div", "app-icon");
+  appIcon.style.background = APP_COLORS.files;
+  appIcon.append(iconEl("disk"));
+  const titles = el("div", "card-titles");
+  const name = m.name || t("moveNewDisk");
+  const erasing = !!m.erase;
+  const title = m.phase === "done" ? t(m.erased ? "moveErasedTitle" : "moveDoneTitle", { name })
+    : m.phase === "failed" ? t("moveFailedTitle") : erasing ? t("moveErasingTitle") : t("moveTitle", { name });
+  titles.append(el("h2", "", title));
+  head.append(appIcon, titles);
+  node.append(head);
+  const body = el("div", "card-body");
+  const actions = el("div", "part-actions");
+  const button = (label, cls, run) => {
+    const b = el("button", cls, label);
+    b.onclick = run;
+    actions.append(b);
+    return b;
+  };
+  if (erasing) {
+    body.append(el("p", "", t("moveErasingText", { name: m.old_name || t("moveOldDisk") })));
+    button(t("cancel"), "btn", () => diskAction(t("moveEraseCancelConfirm"), () => api("api/disks/move", { method: "DELETE" })));
+  } else if (MOVING.includes(m.phase)) {
+    const step = m.phase === "waiting" ? (m.disk_state === "uninitialized" ? t("moveStepInit") : t("moveStepWait"))
+      : m.phase === "copying" ? t("moveStepCopy") : t("moveStepFinal");
+    body.append(el("p", "", step));
+    if (m.phase === "copying" || m.phase === "final") {
+      const bar = el("div", "bar");
+      const fill = el("div", "bar-fill");
+      fill.style.width = `${m.percent || 0}%`;
+      bar.append(fill);
+      body.append(bar, el("div", "card-sub", [`${m.percent || 0}%`, m.total ? formatSize(m.total) : "", m.speed].filter(Boolean).join(" · ")));
+    }
+    body.append(el("div", "card-sub", t("moveSafe")));
+    if (m.phase === "waiting" || m.phase === "copying") {
+      button(t("moveCancel"), "btn", () => diskAction(t("moveCancelConfirm"), () => api("api/disks/move", { method: "DELETE" })));
+    }
+  } else if (m.phase === "failed") {
+    body.append(el("p", "notice", tError(m.error || "")), el("div", "card-sub", t("moveFailedText")));
+    button(t("moveRetry"), "btn primary", () => diskAction(t("moveRetryConfirm"), () => post("api/disks/move", { id: m.device })));
+    button(t("moveGiveUp"), "btn", () => diskAction(t("moveCancelConfirm"), () => api("api/disks/move", { method: "DELETE" })));
+  } else if (m.phase === "done") {
+    const old = m.old_name || t("moveOldDisk");
+    if (m.erased) {
+      body.append(el("p", "", t("moveErasedText", { name: old })));
+    } else {
+      body.append(el("p", "", t("moveDoneText", { name, n: m.files || 0 })));
+      if (m.error) body.append(el("p", "notice", tError(m.error)));
+      body.append(el("p", "", t("moveOldText", { name: old })));
+      const taken = (role) => info.disks.some((d) => d.partitions.some((p) => p.role === role));
+      if (!taken("backup")) button(t("moveEraseBackup"), "btn primary", () => askErase(old, "backup"));
+      if (!taken("storage")) button(t("moveEraseStorage"), "btn", () => askErase(old, "storage"));
+    }
+    button(t(m.erased ? "close" : "moveKeepOld"), "btn", async () => {
+      try { await post("api/disks/move/close", {}); } catch (err) { return alert(err.message); }
+      render();
+    });
+  }
+  if (actions.children.length) body.append(actions);
+  node.append(body);
+  // While it goes on, the card follows; a restart in between just waits.
+  if (MOVING.includes(m.phase) || erasing) {
+    clearTimeout(movePoll);
+    movePoll = setTimeout(async function follow() {
+      if (state.view !== "disks" || stale(seq)) return;
+      try {
+        const now = await api("api/disks/move");
+        if (now.phase !== m.phase || !!now.erase !== erasing || now.disk_state !== m.disk_state) return render();
+        node.replaceWith(moveCard(now, info, seq));
+        return;
+      } catch { /* restarting */ }
+      movePoll = setTimeout(follow, 3000);
+    }, 3000);
+  }
+  return node;
+}
+let movePoll;
+
+// Erase the old disk after a move: the same typed word as any erase, and a clear warning.
+function askErase(name, role) {
+  const dialog = $("format-dialog");
+  $("format-text").innerHTML = t("moveEraseText", { name: el("span", "", name).innerHTML });
+  $("format-word").innerHTML = t("formatConfirm", { word: t("formatWord") });
+  $("format-confirm").value = "";
+  dialog.onclose = () => {
+    const typed = $("format-confirm").value.trim().toUpperCase();
+    if (dialog.returnValue !== "ok") return;
+    if (typed !== t("formatWord")) return alert(tError("Formatting not confirmed"));
+    diskAction(t(role === "backup" ? "moveEraseBackupConfirm" : "moveEraseStorageConfirm", { name }),
+      () => post("api/disks/move/erase", { role, confirm: "FORMAT" }));
+  };
+  dialog.showModal();
 }
 
 function askInitialize(disk, part) {

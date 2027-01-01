@@ -405,6 +405,11 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
 .role-system { background: rgba(142,142,147,.22); color: var(--muted); }
 .role-free { background: rgba(48,209,88,.18); color: #30d158; }
 .role-storage { background: rgba(255,159,10,.2); color: #ff9f0a; }
+.role-move { background: rgba(24,188,242,.18); color: #18bcf2; }
+/* What a disk is for, under it: whole sentences, never cut. */
+.part > .card-sub, .move-card .card-sub { white-space: normal; }
+.move-card .card-body > p { margin: 0 0 10px; line-height: 1.4; }
+.move-card .bar { margin: 4px 0 6px; }
 .notice.hint { background: var(--panel); color: var(--muted); box-shadow: var(--shadow); }
 
 /* --- Collections ---------------------------------------------------------- */

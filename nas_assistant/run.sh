@@ -138,6 +138,10 @@ mount_extra() {
     export "${prefix}_STATE=${state}" "${prefix}_DEVICE=${device}" "${prefix}_FSTYPE=${fstype}"
 }
 
+# The disk the NAS is moving to ("Move the NAS here" on the Disks page), while it is copied.
+export NAS_MOVE_ROOT=/move
+mount_extra move_device "${NAS_MOVE_ROOT}" NAS_MOVE
+
 export NAS_BACKUP_ROOT=/backup
 export NAS_BACKUP_TIME="$(bashio::config 'backup_time')"
 export NAS_BACKUP_KEEP_DAYS="$(bashio::config 'backup_keep_days')"

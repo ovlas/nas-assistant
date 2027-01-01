@@ -2,7 +2,7 @@ ARG BUILD_FROM
 FROM ${BUILD_FROM}
 
 # samba-server: only smbd, for the network drive of the computers at home (no nmbd, no winbind)
-RUN apk add --no-cache util-linux e2fsprogs exfatprogs ntfs-3g jq ffmpeg minidlna smartmontools samba-server
+RUN apk add --no-cache util-linux e2fsprogs e2fsprogs-extra exfatprogs ntfs-3g jq ffmpeg minidlna smartmontools samba-server rsync
 
 WORKDIR /opt/nas_assistant
 COPY app/requirements.txt app/requirements.txt

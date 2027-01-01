@@ -23,6 +23,9 @@ os.environ.update({
     "NAS_SAMBA_DIR": str(ROOT / "samba"),
     "NAS_SAMBA_RUN": str(ROOT / "samba-run"),
     "NAS_PASSWD_FILE": str(ROOT / "passwd"),
+    # Moving the NAS to another disk: its state and the new disk, in the temporary folder too.
+    "NAS_MOVE_FILE": str(ROOT / "move.json"),
+    "NAS_MOVE_ROOT": str(ROOT / "move"),
 })
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 

@@ -23,7 +23,7 @@ from typing import Dict, Set
 
 log = logging.getLogger("uvicorn.error")
 
-DISK_OPTIONS = ("device", "backup_device", "storage_device")
+DISK_OPTIONS = ("device", "backup_device", "storage_device", "move_device")
 FILE = Path(os.environ.get("NAS_CHOSEN_DISKS_FILE", "/data/disks.json"))
 # Written just before a restart NAS Assistant asks for: that stop keeps the disks it needs.
 KEEP_FILE = Path(os.environ.get("NAS_KEEP_GRANTS_FILE", "/data/keep_grants"))
@@ -60,7 +60,7 @@ def _disk_values(options: dict) -> dict:
 def _tidy(disks: dict) -> dict:
     """One role per disk: an extra disk that is the NAS disk itself is dropped."""
     nas = disks.get("device")
-    for option in ("backup_device", "storage_device"):
+    for option in ("backup_device", "storage_device", "move_device"):
         if nas and disks.get(option) and _base(disks[option]) == _base(nas):
             log.warning("The disk for %s is the NAS disk itself: dropping it", option)
             disks.pop(option)

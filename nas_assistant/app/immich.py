@@ -119,6 +119,17 @@ def nas_disk() -> Dict[str, str]:
     return {"uuid": _blkid(device, "UUID"), "fstype": _blkid(device, "TYPE")}
 
 
+def disk_key() -> str:
+    """Immich's name for the NAS disk, in the paths of its photos (/mnt/<name>/.immich): the
+    disk's UUID, or, after the NAS moved to another disk (move.py), the name it passed on, kept
+    as that disk's serial or label."""
+    kept = _load().get("disk_key", "")
+    device = os.environ.get("NAS_DEVICE", "")
+    if kept and device and kept in (_blkid(device, "UUID"), _blkid(device, "LABEL")):
+        return kept
+    return nas_disk()["uuid"]
+
+
 def memory() -> int:
     """Memory of the machine, in bytes (the container sees the host's)."""
     try:
@@ -539,7 +550,7 @@ async def run_setup(search: bool, take_over: bool = False) -> None:
             _job["step"] = "database"
             db_slug, db_password = await _database(repo, config)
             _job["step"] = "immich"
-            slug = await _immich_app(repo, disk["uuid"], db_password, search, config, take_over)
+            slug = await _immich_app(repo, disk_key(), db_password, search, config, take_over)
             config.update(addon=slug, database=db_slug, search=search)
             config["port"] = ((await _info(slug)).get("network") or {}).get(WEB_PORT)
             if not config["port"]:
@@ -663,7 +674,7 @@ async def connect_with_key(key: str) -> None:
         info = await _info(slug)
     except SetupError as err:
         raise HTTPException(502, str(err))
-    uuid = nas_disk()["uuid"]
+    uuid = disk_key()
     if (info.get("options") or {}).get("data_location") != immich_options(uuid)["data_location"]:
         raise HTTPException(409, "This Immich keeps its photos elsewhere, not on the NAS disk")
     config = {**_load(), "addon": slug, "port": (info.get("network") or {}).get(WEB_PORT)}

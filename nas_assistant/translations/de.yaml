@@ -14,6 +14,9 @@ configuration:
   backup_device:
     name: "Backup-Festplatte"
     description: "Optionale zweite Festplatte: Jede Nacht wird die NAS-Festplatte in ihren Ordner „NAS Assistant Backup“ kopiert. Sonst wird nichts angefasst."
+  move_device:
+    name: "Festplatte, auf die das NAS umzieht"
+    description: "Wird von „NAS hierher umziehen“ auf der Seite Festplatten gesetzt und entfernt, nur während alles kopiert wird. Leer lassen."
   backup_time:
     name: "Backup-Uhrzeit"
     description: "Wann das nächtliche Backup startet (HH:MM)."

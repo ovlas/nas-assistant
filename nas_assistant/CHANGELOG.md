@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.35
+## 1.2.36
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- **Move the NAS here**, on the Disks page, next to *Use for backups* and *Use as extra storage*: the NAS moves to a bigger disk with everything on it (every person's space, Family, Recently deleted, Immich's photos). It copies while the NAS keeps working, pauses for a minute at the end, checks every file and restarts from the new disk; if anything goes wrong it goes on from the old disk. The old disk is never erased, only its serial (UUID) changes so Immich follows the new disk. Afterwards: keep the old disk as a copy, or erase it (checked first, and a typed confirmation) and use it for backups or as extra storage
 - Photos first: the big row of faces leaves the top of Photos. **People** is a small button in the row of filters (All, Favorites, People), with three little faces and how many; it opens a page of its own with every face, and from a person **People** goes back there
 - A sharper face for a person: on a person, **Choose the face photo**, then tap one of their photos where the face is sharp; the circle comes from that photo from then on (in Immich too)
 - People in Photos: two faces of the same person become one. On a person, **Merge with…** shows the other faces to pick; and giving a face a name someone already has ("Selene" when there is a Selene) asks right away "Selene is already there: is it the same person?", **Yes, merge them** or **No, someone else**. In Immich too; all the photos stay. Accounts linked before this version link once more the first time (one confirm)

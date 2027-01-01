@@ -38,6 +38,18 @@ what each one is used for and how full it is. A free disk can be given a role, a
   drive), then to the disk with the most free space; files can be moved anywhere. Each disk keeps
   its own trash. It is included in the nightly backup. A disk that was used by NAS Assistant before (also as the NAS
   disk) brings its files back as they were.
+- **Move the NAS here**: to change the NAS disk for a bigger one (say 500 GB → 2 TB). Everything moves: every
+  person's space, Family, Recently deleted, collections and favorites, and Immich's photos (faces, albums and all stay
+  as they are in Immich). While it copies the NAS keeps working; at the end it pauses for a minute (the page says so, the
+  network drive, the TV server and Immich stop), copies the last changes and checks every file (there, same size).
+  Then it restarts from the new disk. Anything wrong on the way, and the NAS simply goes on from the old disk.
+  The old disk is never erased: only its filesystem serial (UUID) changes, because Immich keeps its photos' paths
+  with the disk's name in them: the new disk takes that name (as its serial on exFAT, or its label on ext4), so Immich
+  finds everything without changing anything. The new disk must be empty (a new one is initialized first, on your
+  request) and bigger than what is on the NAS. Afterwards the old disk is a full copy: keep it like that, or **Erase it
+  and use it for backups** / **as extra storage**. Before erasing, NAS Assistant checks by itself that it is still
+  exactly the disk everything was copied from (same files, same sizes); if anything changed, nothing is erased. Until
+  it is erased it is never joined as extra storage (its files would all show twice).
 - **Eject safely**, next to each disk's name: finishes writes and unmounts the disk so you can unplug it.
   The TV media server pauses on its own while a disk is ejected (it keeps files open on it) and is back right away
   for the disks still connected.
@@ -421,6 +433,7 @@ the Shortcuts keep working without setting them up again. Only one NAS Assistant
 | `family_folder_name` | Name of the shared folder. |
 | `backup_device` | Optional disk for nightly backups (set it from the Disks page). |
 | `storage_device` | Optional disk used as extra storage (set it from the Disks page). |
+| `move_device` | Only while the NAS moves to another disk (set and removed by **Move the NAS here**). |
 | `backup_time` | When the nightly backup runs (HH:MM). |
 | `backup_keep_days` | Days previous versions of changed or deleted files are kept. |
 | `public_url` | Address of NAS Assistant from outside home (e.g. a Cloudflare Tunnel host), shown when you connect a phone. |

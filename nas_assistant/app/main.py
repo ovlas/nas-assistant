@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlencode, quote
 
+from . import move as nas_move
 from . import albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, shares, storage, tv, webdav
 from .auth import User, admin_user, avatar, current_user
 from .kinds import media_kind
@@ -70,6 +71,9 @@ async def start_disk_watch():
     # Home Assistant must grant them); then plugged and unplugged disks are followed.
     if await grants.on_start():
         return
+    # Moving the NAS to another disk goes on (or ends) once that disk is mounted; first, so the
+    # disk it moved away from is never taken back as an old NAS disk.
+    await nas_move.on_start()
     asyncio.get_running_loop().create_task(plugplay.watch())
 
 
@@ -685,6 +689,35 @@ async def dismiss_new_disk(request: Request, user: User = Depends(admin_user)):
     (device_id,) = await _fields(request, "id")
     plugplay.forget_new(device_id)
     return {"ok": True}
+
+
+@app.get("/api/disks/move")
+def move_status(user: User = Depends(admin_user)):
+    return nas_move.status()
+
+
+@app.post("/api/disks/move")
+async def move_nas(request: Request, user: User = Depends(admin_user)):
+    """Move the NAS, with everything on it, to this free disk. Nothing on the old disk is erased."""
+    (device_id,) = await _fields(request, "id")
+    return {**await nas_move.start(device_id), "restarting": True}
+
+
+@app.delete("/api/disks/move")
+async def move_cancel(user: User = Depends(admin_user)):
+    return await nas_move.cancel()
+
+
+@app.post("/api/disks/move/close")
+def move_close(user: User = Depends(admin_user)):
+    return nas_move.forget()
+
+
+@app.post("/api/disks/move/erase")
+async def move_erase_old(request: Request, user: User = Depends(admin_user)):
+    """After a move: erase the old disk and use it for backups (role backup) or extra storage."""
+    role, confirm = await _fields(request, "role", "confirm")
+    return {**await nas_move.erase_old(role, confirm), "restarting": True}
 
 
 @app.post("/api/disks/eject")

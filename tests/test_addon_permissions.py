@@ -54,7 +54,7 @@ def test_the_profile_mounts_only_its_own_disks():
     assert mounts, "mount rules"
     for rule in mounts:
         target = rule.split("->")[-1] if "->" in rule else rule.split()[-1]
-        assert re.search(r"/\{?nas", target), rule  # /nas, /backup, /storage and inside /nas only
+        assert re.search(r"/\{?nas", target), rule  # /nas, /backup, /storage, /move and inside /nas only
     assert "mount," not in PROFILE.replace(" ", "")  # never "any mount"
 
 
@@ -68,7 +68,7 @@ def test_mounts_use_the_classic_call_the_profile_allows():
     assert "export LIBMOUNT_FORCE_MOUNT2=always" in (ADDON / "run.sh").read_text()
     assert "export LIBMOUNT_FORCE_MOUNT2=always" in (ADDON / "nas-mount").read_text()
     profile = (ADDON / "apparmor.txt").read_text()
-    assert "mount options=(move) -> /{nas,backup,storage}/," in profile
+    assert "mount options=(move) -> /{nas,backup,storage,move}/," in profile
 
 
 def test_service_partitions_are_never_offered():

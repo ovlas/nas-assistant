@@ -14,6 +14,9 @@ configuration:
   backup_device:
     name: "Disque de sauvegarde"
     description: "Second disque facultatif : chaque nuit le disque du NAS est copié dans son dossier « NAS Assistant Backup ». Le reste n'est pas touché."
+  move_device:
+    name: "Disque vers lequel le NAS déménage"
+    description: "Réglé et retiré par « Déplacer le NAS ici » sur la page Disques, seulement pendant la copie. Laissez-le vide."
   backup_time:
     name: "Heure de sauvegarde"
     description: "Heure de la sauvegarde nocturne (HH:MM)."

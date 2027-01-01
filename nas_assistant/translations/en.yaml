@@ -14,6 +14,9 @@ configuration:
   backup_device:
     name: "Backup disk"
     description: "Optional second disk: every night the NAS disk is copied into its \"NAS Assistant Backup\" folder. Nothing else on it is touched."
+  move_device:
+    name: "Disk the NAS is moving to"
+    description: "Set and removed by \"Move the NAS here\" on the Disks page, only while everything is copied. Leave it empty."
   backup_time:
     name: "Backup time"
     description: "When the nightly backup runs (HH:MM)."
