@@ -1192,7 +1192,9 @@ function immichCard(info) {
       el("li", "", t("immichFolderFact", { folder: info.folder })));
     body.append(facts);
     if (!info.running) body.append(el("p", "notice", t("immichNotRunningText")));
-    const guide = el("button", "btn primary", t("immichGuideButton"));
+    // A phone already logged in to Immich: the button is for one more (a new phone, an iPad).
+    const linked = !!(info.progress || {}).phone;
+    const guide = el("button", "btn primary", t(linked ? "immichGuideAnother" : "immichGuideButton"));
     guide.onclick = () => immichGuide(null);
     const open = el("button", "btn link subtle", t("immichOpenFolder", { folder: info.folder }));
     open.onclick = () => go("personal", "files", info.folder);
@@ -1337,8 +1339,9 @@ function immichGuide(creds) {
   const done = el("button", "btn primary", t("done"));
   done.onclick = () => dialog.close();
   done.autofocus = true;
+  const another = !(creds && creds.password) && !!(info.progress || {}).phone;
   dialog.replaceChildren(
-    el("h2", "", t("immichGuideTitle")),
+    el("h2", "", t(another ? "immichGuideAnother" : "immichGuideTitle")),
     el("p", "card-sub wrap", t(creds && creds.password ? "immichPasswordOnce" : "immichGuideLead")),
     steps, status, done,
   );

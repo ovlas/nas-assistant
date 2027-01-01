@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.14
+## 1.2.15
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- Phone backup: once a phone is logged in to Immich, the button says "Connect another phone" (for a new phone or an iPad), and so does the guide
 - One Delete for every file: the photos and videos of the Immich folder can be deleted like any other file (one at a time, in a selection mixed with other files, from the viewer or the clean-up). NAS Assistant asks Immich to put them in Immich's own trash, as if they had been deleted in the app, so Immich never loses track of them
 - Recently deleted shows Immich's trash too, with Restore, Delete forever and Empty trash; photos deleted in the Immich app show there as well, and the ones restored in the app show again in the folder. A Live Photo goes with its short video
 - A file of the Immich folder that Immich doesn't know is never deleted; the Immich folder itself and its folders can't be deleted. Accounts made before are linked once on the first delete (a new Immich password: the phone stays logged in)
