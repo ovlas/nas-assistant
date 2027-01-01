@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.33
+## 1.2.34
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
