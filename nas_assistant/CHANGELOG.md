@@ -1,10 +1,10 @@
 # Changelog
 
-## 1.2.24
+## 1.2.25
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
-- New icon: the house is in Home Assistant blue (#18BCF2, as Home Assistant and Music Assistant use, it was a duller blue), wider and lower with a crisp ridge like the other icons of the family, and a slightly bigger disk that reads better when small
+- New icon: the house is in Home Assistant blue (#18BCF2, as Home Assistant and Music Assistant use, it was a duller blue) and has the same outline as Music Assistant's. The disk lies flat in the lower part of the house, as Music Assistant's letters do, so the house reads wide and low like the rest of the family
 - With Immich on, the "iPhone and devices" card (the NAS Assistant app and the iOS Shortcut) leaves the home page: it is at the bottom of Phone backup, under "Other ways, without Immich", with the devices paired that way
 - iPhone, inside the Home Assistant app: no more empty space above the first card and below the menu bar, and the Home Assistant button no longer covers the corner of the first card (the room for the notch and the home bar was kept twice: Home Assistant already keeps it)
 - Backup card without a backup disk: "Choose the backup disk" opens the Disks page instead of the add-on's configuration. There, with no disk to choose yet, a note says to plug one in, and the disk shows up by itself as soon as it is connected, with "Use for backups"
