@@ -85,4 +85,79 @@ def test_without_the_registry_the_plain_list_as_before(house):
 def test_other_players_that_play_links_are_kept(house):
     house["states"] = [state("media_player.kodi", "Kodi"), state("media_player.roku", "Roku")]
     house["registry"] = {**entry("media_player.kodi", "kodi", "d1"), **entry("media_player.roku", "roku", "d2")}
-    assert names(asyncio.run(tv.players())) == [("Kodi", ""), ("Roku", "")]
+    assert names(asyncio.run(tv.players())) == [("Kodi", "kodi"), ("Roku", "roku")]
+
+
+def test_one_tv_known_as_two_devices_shows_once(house):
+    house["states"] = [
+        state("media_player.tv_camera_padronale", "TV camera padronale", "off"),     # Google Cast
+        state("media_player.tv_camera_padronale_2", "TV camera padronale 2"),        # another integration
+        state("media_player.tv_salotto", "TV salotto"),
+        state("media_player.display", "Display Music Assistant"),                    # audio only
+        state("media_player.tv_1", "TV 1"), state("media_player.tv_2", "TV 2"),     # two TVs, both Cast
+    ]
+    house["registry"] = {
+        **entry("media_player.tv_camera_padronale", "cast", "d1"),
+        **entry("media_player.tv_camera_padronale_2", "hisense_tv", "d2"),
+        **entry("media_player.tv_salotto", "hisense_tv", "d3"),
+        **entry("media_player.display", "music_assistant", "d4"),
+        **entry("media_player.tv_1", "cast", "d5"), **entry("media_player.tv_2", "cast", "d6"),
+    }
+    assert names(asyncio.run(tv.players())) == [
+        ("TV 1", "Google Cast"), ("TV 2", "Google Cast"), ("TV salotto", "hisense_tv"),
+        ("TV camera padronale", "Google Cast")]
+
+
+# --- Videos filmed with the phone upright reach the TV upright ---------------------
+
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+from conftest import NAS  # noqa: E402
+
+needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="no ffmpeg")
+
+
+def upright_video(name):
+    """A small video stored on its side with a note to turn it, as an iPhone held upright makes."""
+    folder = NAS / "users" / "alice1" / "tv"
+    folder.mkdir(parents=True, exist_ok=True)
+    plain, turned = folder / f"plain-{name}", folder / name
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=15",
+                    "-t", "1", "-c:v", "libx264", "-preset", "ultrafast", str(plain)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-display_rotation", "90", "-i", str(plain), "-c", "copy",
+                    str(turned)], check=True)
+    return plain, turned
+
+
+@needs_ffmpeg
+def test_a_video_filmed_upright_reaches_the_tv_upright(monkeypatch):
+    plain, turned = upright_video("IMG_0001.MOV")
+    assert tv.rotation(plain) == 0 and tv.rotation(turned) in (90, 270)
+    sent = []
+
+    async def play(entity_id, url, src):
+        sent.append(src)
+    monkeypatch.setattr(tv, "_play", play)
+
+    async def watch(files):
+        await tv.play("media_player.tv", "http://192.168.1.10:8456", files)
+        task = tv._shows.get("media_player.tv")
+        if task:
+            await task
+
+    asyncio.run(watch([turned]))
+    # Its still at once (upright), then the upright copy when it is ready.
+    poster, video = sent
+    assert poster.suffix == ".webp" and video.name.endswith(".tv.mp4")
+    size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                           "-of", "csv=p=0", str(video)], capture_output=True, text=True).stdout.strip()
+    assert size == "180,320" and tv.rotation(video) == 0
+    # The second time the copy is there: straight to the TV.
+    sent.clear()
+    asyncio.run(watch([turned]))
+    assert sent == [video]
+    # A video filmed sideways goes as it is.
+    sent.clear()
+    asyncio.run(watch([plain]))
+    assert sent == [plain]

@@ -2785,7 +2785,9 @@ function showViewerItem() {
     fastUrl(item.path, true, item.space || state.space).then((url) => { video.src = url; },
       () => { video.src = fileUrl(item.path, true, item.space || state.space); });
     video.controls = true;
-    video.autoplay = true;
+    // While the TV is in use the sound comes only from the TV: here it stays still and silent.
+    video.autoplay = !tvPlaying;
+    video.muted = !!tvPlaying;
     video.playsInline = true;
     video.poster = thumbUrl(item.path, item.v, "l", item.space || state.space);
     stage.append(video);
@@ -2809,6 +2811,7 @@ function showViewerItem() {
   paintFavButton(item);
   $("v-prev").hidden = state.viewerIndex === 0;
   $("v-next").hidden = state.viewerIndex === state.items.length - 1;
+  followOnTv(item);
 }
 
 function step(delta) {
@@ -2855,15 +2858,47 @@ $("v-rename").onclick = () => {
 };
 $("v-name").onclick = () => $("v-rename").click();
 $("v-album").onclick = () => addToCollection(state.items[state.viewerIndex]);
-$("v-tv").onclick = () => {
+$("v-tv").onclick = async () => {
   const item = state.items[state.viewerIndex];
   const video = $("v-stage").querySelector("video");
-  if (video) video.pause();  // it plays on the TV now
-  playOnTv([{ space: item.space || state.space, path: item.path }], item.name);
+  if (video) { video.pause(); video.muted = true; }  // it plays on the TV now: the sound comes from there
+  const player = await playOnTv([{ space: item.space || state.space, path: item.path }], item.name);
+  if (!player && video) video.muted = false;
+  if (!player) return;
+  // From now on the TV follows the viewer, like AirPlay: swipe on the phone or the Mac and
+  // the TV shows the same photo or video, until Stop.
+  tvFollow = true;
+  tvShown = tvKey(item);
+  $("tv-bar-text").textContent = t("tvFollowing", { tv: player.name });
 };
 // "On the TV" at the top: a slideshow of what the page shows, in order.
-$("tv-btn").onclick = () => playOnTv((state.items || []).map((i) => ({ space: i.space || state.space, path: i.path })),
-  $("title").textContent);
+$("tv-btn").onclick = async () => {
+  const player = await playOnTv((state.items || []).map((i) => ({ space: i.space || state.space, path: i.path })),
+    $("title").textContent);
+  if (player) tvFollow = false;  // the slideshow goes by itself
+};
+
+let tvFollow = false, tvShown = "", tvFollowTimer;
+const tvKey = (item) => `${item.space || state.space}\n${item.path}`;
+const tvFollowing = () => tvFollow && !!tvPlaying;
+
+function followOnTv(item) {
+  if (!tvFollowing() || tvKey(item) === tvShown) return;
+  clearTimeout(tvFollowTimer);  // swiping fast: only where it stops goes to the TV
+  tvFollowTimer = setTimeout(async () => {
+    if (!tvFollowing()) return;
+    tvShown = tvKey(item);
+    try {
+      await api("api/tv/play", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entity_id: tvPlaying.id, items: [{ space: item.space || state.space, path: item.path }] }),
+      });
+    } catch (err) {
+      snack(err.message);
+    }
+  }, 350);
+}
 
 // --- Watch on the TV ------------------------------------------------------------
 
@@ -2920,15 +2955,24 @@ async function playOnTv(items, label) {
       body: JSON.stringify({ entity_id: player.id, items }),
     });
   } catch (err) {
-    return alert(err.message);
+    alert(err.message);
+    return null;
   }
   tvPlaying = player;
+  const here = $("v-stage").querySelector("video");
+  if (here) { here.pause(); here.muted = true; }  // only the TV plays, with its sound
   $("tv-bar-text").textContent = t(items.length > 1 ? "tvSlideshow" : "tvPlaying", { name: label, tv: player.name });
   $("tv-bar").hidden = false;
+  return player;
 }
 
 $("tv-stop").onclick = async () => {
   $("tv-bar").hidden = true;
+  clearTimeout(tvFollowTimer);
+  tvFollow = false;
+  tvShown = "";
+  const video = $("v-stage").querySelector("video");
+  if (video) video.muted = false;  // the TV is off duty: the sound is back here
   if (tvPlaying) await post("api/tv/stop", { entity_id: tvPlaying.id }).catch(() => {});
   tvPlaying = null;
 };

@@ -1,9 +1,13 @@
 # Changelog
 
-## 1.2.16
+## 1.2.17
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- Watch on the TV: started from the viewer, the TV follows it, like AirPlay: swipe to the next photo or video on the phone or the Mac and the TV shows it too, until Stop
+- While the TV plays, the sound comes only from the TV: the video on the page stays still and silent
+- Videos filmed with the iPhone held upright show upright on the TV (Chromecast ignored the note to turn them): the TV shows the first frame at once, then an upright copy, made once and kept
+- TV list: a TV Home Assistant knows as two devices ("TV camera padronale" and "TV camera padronale 2") shows once, with the player that plays; audio-only players (Music Assistant, Sonos…) are left out; other integrations show their name
 - Phone backup: once the phone is connected and photos are in, its card leaves the home page for the menu, under System ("Phone backup"), where another phone can be connected; a note says where it went. While Immich isn't answering, the card is back on the home page
 - Phone backup: once a phone is logged in to Immich, the button says "Connect another phone" (for a new phone or an iPad), and so does the guide
 - One Delete for every file: the photos and videos of the Immich folder can be deleted like any other file (one at a time, in a selection mixed with other files, from the viewer or the clean-up). NAS Assistant asks Immich to put them in Immich's own trash, as if they had been deleted in the app, so Immich never loses track of them

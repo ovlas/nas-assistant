@@ -103,7 +103,9 @@ was in, unless that collection has been deleted in the meantime.
 Photos and videos can be shown on any TV or player Home Assistant knows (Chromecast / Google TV, Samsung, LG,
 Apple TV, …: add its integration in Home Assistant first):
 
-- In the viewer, the **TV** button plays the photo or video on the TV you pick (the last one is remembered).
+- In the viewer, the **TV** button plays the photo or video on the TV you pick (the last one is remembered). From
+  then on the TV follows the viewer, like AirPlay: swipe to another photo or video and the TV shows it too, until
+  **Stop**. While the TV plays, the sound comes only from the TV.
 - Each TV is listed once, with the player that really plays a link on it: **Google Cast**, then **DLNA**, then
   **AirPlay**. Home Assistant often knows a TV two or three times ("TV salotto", "TV salotto 2"): the Samsung, LG
   webOS, Android TV Remote, Bravia or Philips entries only change channels and open apps, so they are left out, and
@@ -112,7 +114,10 @@ Apple TV, …: add its integration in Home Assistant first):
 - In *Photos*, *Family photos* and in an album, **On the TV** starts a slideshow: photos for a few seconds each,
   videos to the end. A bar at the bottom shows what is playing, with **Stop**.
 - Photos are sent as Full HD JPEG, so iPhone HEIC photos show on every TV. Videos are sent as they are: a TV that
-  can't play a format (e.g. HEVC on an older Chromecast) shows nothing for it.
+  can't play a format (e.g. HEVC on an older Chromecast) shows nothing for it. Videos filmed with the phone held
+  upright are the exception: they are stored on their side with a note to turn them, which Chromecast ignores, so
+  the TV gets an upright Full HD copy. The first time it shows the first frame while the copy is made (about as
+  long as the video, on a small server); the copy is kept next to the thumbnails, so the next time is instant.
 - The TV gets a secret link that works for a few hours and **only on the home network**: links coming through a
   tunnel such as Cloudflare are refused. The TV fetches the file from port 8456 of Home Assistant.
 
