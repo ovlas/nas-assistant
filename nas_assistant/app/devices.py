@@ -20,6 +20,7 @@ from typing import List, Optional
 
 from fastapi import HTTPException
 
+from . import settings_copy
 from .auth import User
 
 DEVICES_FILE = Path(os.environ.get("NAS_DEVICES_FILE", "/data/devices.json"))
@@ -51,6 +52,7 @@ def _save(devices: List[dict]) -> None:
     partial = DEVICES_FILE.with_suffix(".part")
     partial.write_text(json.dumps(devices))
     os.replace(partial, DEVICES_FILE)
+    settings_copy.keep()
 
 
 def create(user: User, name: str, platform: str = "") -> str:

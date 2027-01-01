@@ -362,12 +362,17 @@ Home Assistant admins cannot browse other users' private files from the interfac
 users/<Home Assistant user id>/   private spaces
 family/                           shared with everyone
 .trash/                           deleted items
-.nas_assistant/                   thumbnails and photo index (can be deleted, they are rebuilt)
+.nas_assistant/                   thumbnails, photo index, collections, favorites and a copy of the settings
 .immich/                          Immich's own files, when it is installed (only this folder is given to Immich)
 ```
 
 Each person's Immich photos are in `.immich/library/<Home Assistant user id>/` and show up as the `Immich`
 folder of their space.
+
+The Immich accounts and keys and the phones paired with a Shortcut live in the add-on's own data, and a copy
+is kept in `.nas_assistant/settings/` (readable only by NAS Assistant). If NAS Assistant is installed again,
+or the disk is used by another NAS Assistant add-on, they come back by themselves: Immich, phone backup and
+the Shortcuts keep working without setting them up again. Only one NAS Assistant can run at a time.
 
 ## Options
 

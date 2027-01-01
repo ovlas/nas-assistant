@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlencode, quote
 
-from . import albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, storage, tv
+from . import albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, storage, tv
 from .auth import User, admin_user, avatar, current_user
 from .kinds import media_kind
 
@@ -100,6 +100,10 @@ async def find_home_address():
 
 @app.on_event("startup")
 def show_immich_folders():
+    # Settings missing here come back from the NAS disk first (a new install, or the other
+    # NAS Assistant add-on on the same disk); then the disk keeps a copy of ours.
+    settings_copy.restore()
+    settings_copy.keep()
     # The Immich folder of each user who has one appears, read only, in their space.
     immich.on_start()
     asyncio.get_running_loop().create_task(immich.keep_in_step())

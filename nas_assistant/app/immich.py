@@ -34,7 +34,7 @@ from typing import Dict, List, Optional, Tuple
 import aiohttp
 from fastapi import HTTPException
 
-from . import disks, media, storage
+from . import disks, media, settings_copy, storage
 from .auth import User
 from .kinds import kind_of
 
@@ -90,6 +90,7 @@ def _save(data: dict) -> None:
     tmp.write_text(json.dumps(data, indent=1))
     os.chmod(tmp, 0o600)  # it holds the Immich keys
     os.replace(tmp, CONFIG_FILE)
+    settings_copy.keep()
 
 
 def ready() -> bool:
