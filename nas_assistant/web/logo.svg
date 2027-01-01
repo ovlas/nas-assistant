@@ -1,23 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Same house as the Music Assistant icon (color #58B9ED, 45° roof, proportions),
-       with a white hard disk inside instead of the "MA" letters. -->
-  <g transform="translate(256 256) scale(1.085) translate(-256 -270)">
-    <path d="M256 66 L450 260 Q466 276 466 298 L466 474 L46 474 L46 298 Q46 276 62 260 Z"
-          fill="#58B9ED" stroke="#58B9ED" stroke-width="44" stroke-linejoin="round"/>
-    <!-- hard disk (white, portrait) -->
-    <rect x="148" y="232" width="216" height="236" rx="34" fill="#fff"/>
-    <!-- screws -->
-    <circle cx="177" cy="261" r="9" fill="#58B9ED"/>
-    <circle cx="335" cy="261" r="9" fill="#58B9ED"/>
-    <circle cx="177" cy="439" r="9" fill="#58B9ED"/>
-    <!-- platter with a data track -->
-    <circle cx="256" cy="333" r="72" fill="#58B9ED"/>
-    <circle cx="256" cy="333" r="45" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="6"/>
-    <circle cx="256" cy="333" r="14" fill="#fff"/>
-    <!-- read head arm from the bottom-right pivot -->
-    <path d="M306 434 L271 360" stroke="#58B9ED" stroke-width="30" stroke-linecap="round"/>
-    <path d="M306 434 L271 360" stroke="#fff" stroke-width="11" stroke-linecap="round"/>
-    <circle cx="306" cy="434" r="20" fill="#58B9ED"/>
-    <circle cx="306" cy="434" r="8" fill="#fff"/>
-  </g>
+  <!-- A house in Home Assistant blue (#18BCF2, as Home Assistant and Music Assistant use):
+       45° roof with a crisp ridge, soft shoulders, wide and low like the Home Assistant family
+       of icons, with a white hard disk inside. -->
+  <path d="M8 298 C8 280 16 260 28 248 L236 40 C247 29 265 29 276 40 L484 248 C496 260 504 280 504 298
+           V472 C504 490 490 504 472 504 H40 C22 504 8 490 8 472 Z" fill="#18BCF2"/>
+  <!-- hard disk (white, portrait) -->
+  <rect x="146" y="232" width="220" height="240" rx="32" fill="#F2F4F9"/>
+  <!-- screws -->
+  <circle cx="175" cy="261" r="9" fill="#18BCF2"/>
+  <circle cx="337" cy="261" r="9" fill="#18BCF2"/>
+  <circle cx="175" cy="443" r="9" fill="#18BCF2"/>
+  <!-- platter with a data track -->
+  <circle cx="256" cy="335" r="72" fill="#18BCF2"/>
+  <circle cx="256" cy="335" r="46" fill="none" stroke="#F2F4F9" stroke-opacity=".5" stroke-width="6"/>
+  <circle cx="256" cy="335" r="14" fill="#F2F4F9"/>
+  <!-- read head arm from the bottom-right pivot -->
+  <path d="M306 440 L272 364" stroke="#18BCF2" stroke-width="30" stroke-linecap="round"/>
+  <path d="M306 440 L272 364" stroke="#F2F4F9" stroke-width="11" stroke-linecap="round"/>
+  <circle cx="306" cy="440" r="20" fill="#18BCF2"/>
+  <circle cx="306" cy="440" r="8" fill="#F2F4F9"/>
 </svg>
