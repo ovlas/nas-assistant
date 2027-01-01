@@ -361,6 +361,7 @@ def _port_free() -> bool:
         except OSError as err:
             if err.errno == 98:  # EADDRINUSE: someone else serves SMB here
                 return False
+            log.warning("Network drive: can't take port %s (%s %s): %s", SMB_PORT, address, err.errno, err)
     return True
 
 
@@ -438,13 +439,44 @@ async def _serve() -> None:
         log.info("Network drive on: computers at home find \"%s\" (%d %s)", NAME, len(accounts()),
                  "person" if len(accounts()) == 1 else "people")
         await _announce()
-        output = await _process.stdout.read()
+        asyncio.get_running_loop().create_task(_check_listening())
+        tail = await _relay(_process)
         await _process.wait()
         await _unannounce()
         if _halted or not accounts():
             return
-        log.warning("Network drive stopped (%s): %s", _process.returncode, output.decode(errors="replace")[-600:])
+        log.warning("Network drive stopped (%s): %s", _process.returncode, " | ".join(tail))
         await asyncio.sleep(10)
+
+
+# What smbd says that helps when a computer can't connect (refused logins, errors), in the add-on's log.
+_SMBD_NOISE = ("idmap range not specified", "Copyright Andrew Tridgell", "Profiling turned", "smbd version",
+               "daemon 'smbd'", "get_remote_hostname failed")
+
+
+async def _relay(process) -> List[str]:
+    tail: List[str] = []
+    while True:
+        line = await process.stdout.readline()
+        if not line:
+            return tail
+        text = line.decode(errors="replace").strip()
+        if not text or any(noise in text for noise in _SMBD_NOISE):
+            continue
+        tail = (tail + [text])[-8:]
+        log.info("Network drive: %s", text[:400])
+
+
+async def _check_listening() -> None:
+    """A few seconds after the start: is smbd really answering, here and at the home address?"""
+    await asyncio.sleep(4)
+    for address in ["127.0.0.1"] + ([_lan_ip] if _lan_ip else []):
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(address, SMB_PORT), 5)
+            writer.close()
+            log.info("Network drive answering at %s:%s", address, SMB_PORT)
+        except (OSError, asyncio.TimeoutError) as err:
+            log.warning("Network drive not answering at %s:%s: %s", address, SMB_PORT, err or type(err).__name__)
 
 
 async def _stop_server() -> None:
