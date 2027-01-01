@@ -18,7 +18,8 @@ def ha(tmp_path, monkeypatch):
         calls.append((method, path, body))
         if path == "/services":
             return [{"domain": "notify", "services": {"mobile_app_iphone_di_salvatore": {}, "mobile_app_pixel_selene": {},
-                                                      "persistent_notification": {}}},
+                                                      "mobile_app_apple_tv": {}, "mobile_app_mac_di_selene": {},
+                                                      "mobile_app_ipad_di_salvatore": {}, "persistent_notification": {}}},
                     {"domain": "light", "services": {"turn_on": {}}}]
         if path == "/config":
             return {"language": "it-IT"}
@@ -58,7 +59,9 @@ def test_only_the_chosen_phones(ha):
     asyncio.run(alerts.raise_alert("backup_failed", "backup_failed", why="disk full"))
     assert _pushes(ha) == ["/services/notify/mobile_app_iphone_di_salvatore"]
     phones = asyncio.run(alerts.phones())
-    assert [(p["name"], p["on"]) for p in phones] == [("Iphone di salvatore", True), ("Pixel selene", False)]
+    assert [(p["name"], p["on"]) for p in phones] == [
+        ("Apple TV", False), ("iPad di Salvatore", False), ("iPhone di Salvatore", True), ("Mac di Selene", False),
+        ("Pixel Selene", False)]
     with pytest.raises(Exception):
         asyncio.run(alerts.set_phone("mobile_app_unknown", True))
 

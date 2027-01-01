@@ -153,9 +153,21 @@ async def language() -> str:
     return _lang
 
 
+SMALL_WORDS = {"di", "de", "da", "del", "della", "of", "von", "du", "la", "le", "el"}
+SPELLED = {"iphone": "iPhone", "ipad": "iPad", "imac": "iMac", "macbook": "MacBook", "tv": "TV", "mac": "Mac"}
+# Not a phone: the Home Assistant app also runs on tablets, computers, TVs and watches.
+NOT_PHONES = {"tv", "appletv", "mac", "macbook", "imac", "ipad", "tablet", "tab", "watch", "vision", "pc", "desktop", "laptop"}
+
+
 def _phone_name(service: str) -> str:
-    name = re.sub(r"^mobile_app_", "", service).replace("_", " ").strip()
-    return name[:1].upper() + name[1:]
+    """mobile_app_iphone_di_salvatore -> iPhone di Salvatore."""
+    words = re.sub(r"^mobile_app_", "", service).split("_")
+    return " ".join(SPELLED.get(w, w if w in SMALL_WORDS else w[:1].upper() + w[1:]) for w in words if w).strip()
+
+
+def _is_phone(service: str) -> bool:
+    words = re.sub(r"^mobile_app_", "", service).split("_")
+    return not any(w in NOT_PHONES or w.startswith(("macbook", "ipad", "imac")) for w in words)
 
 
 async def phones() -> List[dict]:
@@ -168,7 +180,9 @@ async def phones() -> List[dict]:
     services = sorted(s for d in domains if d.get("domain") == "notify"
                       for s in (d.get("services") or {}) if s.startswith("mobile_app_"))
     chosen = _load().get("phones")
-    return [{"id": s, "name": _phone_name(s), "on": chosen is None or s in chosen} for s in services]
+    # Until someone chooses: every phone, not the tablets, computers and TVs.
+    return [{"id": s, "name": _phone_name(s), "on": s in chosen if chosen is not None else _is_phone(s)}
+            for s in services]
 
 
 async def set_phone(service: str, on: bool) -> List[dict]:

@@ -187,8 +187,9 @@ at night, or no backup has worked for 3 days). Each one goes out once, when it s
 - a Home Assistant notification, which goes away by itself when the problem is over (a disk fine again, a backup done);
 - a banner at the top of NAS Assistant for administrators, with **See** and **Got it**.
 
-On the Disks page, **Alerts on the phone** lists the phones (every phone with the Home Assistant app gets the alerts
-at first): untick the ones that shouldn't, and **Send a test** checks that one receives them.
+On the Disks page, **Alerts on the phone** lists every device with the Home Assistant app. At first the phones get
+the alerts, not tablets, computers and TVs (told apart by their name, e.g. "iPad", "Mac", "TV"): tick or untick
+any of them, and **Send a test** checks that one receives them.
 
 ## Plug and play
 
