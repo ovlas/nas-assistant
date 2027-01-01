@@ -2277,6 +2277,7 @@ function askInitialize(disk, part) {
 // Inside Home Assistant (Ingress) ask it to hide its own sidebar and header, like
 // Music Assistant does; the Home Assistant button brings its menu back.
 if (window.parent !== window) {
+  document.documentElement.classList.add("in-ha");  // Home Assistant keeps clear of the notch and home bar
   window.parent.postMessage({ type: "home-assistant/subscribe-properties", kioskMode: true }, "*");
   for (const id of ["ha-menu", "ha-menu-fab"]) {
     $(id).hidden = false;

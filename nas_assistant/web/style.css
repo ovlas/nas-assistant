@@ -12,6 +12,10 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* The phone's notch and home bar. Inside the Home Assistant app its own page already keeps
+   clear of them (the grey bands above and below): adding them again doubled the margins. */
+:root { --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); }
+html.in-ha { --safe-top: 0px; --safe-bottom: 0px; }
 html, body { height: 100%; }
 body { margin: 0; display: flex; background: var(--home-bg); background-attachment: fixed; color: var(--text); min-height: 100vh;
        font: 15px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
@@ -300,7 +304,7 @@ main.dragging .drop-hint { display: grid; }
 
 /* --- Viewer -------------------------------------------------------------- */
 .viewer { position: fixed; inset: 0; z-index: 40; background: #000; color: #fff; display: flex; flex-direction: column; }
-.viewer-bar { display: flex; align-items: center; gap: 6px; padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top));
+.viewer-bar { display: flex; align-items: center; gap: 6px; padding: 10px 12px; padding-top: max(10px, var(--safe-top));
               background: linear-gradient(rgba(0,0,0,.6), transparent); position: absolute; top: 0; left: 0; right: 0; z-index: 2; }
 .viewer-bar .icon-btn:hover { background: rgba(255,255,255,.14); }
 .viewer-info { flex: 1; min-width: 0; text-align: center; font-weight: 600; }
@@ -441,7 +445,7 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
 @media (max-width: 760px) {
   body { flex-direction: column; }
   .sidebar { position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 15; width: auto; height: auto;
-             padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line);
+             padding: 6px 4px calc(6px + var(--safe-bottom)); border-right: 0; border-top: 1px solid var(--line);
              background: var(--sidebar); backdrop-filter: saturate(180%) blur(20px); }
   .brand, .nav-group, .side-footer, .ha-pill, .collapse-row { display: none !important; }
   /* Every page has its button, big enough for a finger: the bar scrolls sideways, and fades
@@ -462,7 +466,7 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
   .nav-item.active { color: var(--accent); }
   .nav-item .l { display: none; }
   .nav-item .s { display: inline; }
-  main { padding: 14px 12px calc(100px + env(safe-area-inset-bottom)); }
+  main { padding: 14px 12px calc(100px + var(--safe-bottom)); }
   .titles h1 { font-size: 30px; }
   .btn span { display: none; }
   .btn { padding: 8px 10px; }
@@ -478,7 +482,7 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
   .layout-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px !important; }
   .cell .row-actions { opacity: 1; }
   .mosaic { grid-template-columns: repeat(4, 1fr); }
-  .ha-fab:not([hidden]) { display: grid; place-items: center; position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 10px;
+  .ha-fab:not([hidden]) { display: grid; place-items: center; position: fixed; top: calc(10px + var(--safe-top)); left: 10px;
                           z-index: 25; width: 38px; height: 38px; border: 0; border-radius: 12px; color: #18bcf2;
                           background: var(--panel); backdrop-filter: blur(20px); box-shadow: var(--shadow); }
   .ha-fab i { width: 22px; height: 22px; }
@@ -487,17 +491,17 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
   .big-avatar { width: 104px; height: 104px; font-size: 44px; }
   .trash-row { grid-template-columns: 44px 1fr auto; }
   .trash-row .btn.small span, #empty-trash span { display: inline; }
-  .snack { bottom: calc(80px + env(safe-area-inset-bottom)); }
+  .snack { bottom: calc(80px + var(--safe-bottom)); }
   .row .row-actions { opacity: 1; }
   .nav-arrow { display: none; }
-  .upload-panel { left: 12px; right: 12px; width: auto; bottom: calc(76px + env(safe-area-inset-bottom));
+  .upload-panel { left: 12px; right: 12px; width: auto; bottom: calc(76px + var(--safe-bottom));
                   max-height: calc(100vh - 160px); }
 }
 
 /* Watch on the TV: what is playing, and Stop */
 .tv-bar { bottom: 84px; }
 .tv-bar i { width: 20px; height: 20px; color: var(--accent-2); flex: none; }
-@media (max-width: 760px) { .tv-bar { bottom: calc(106px + env(safe-area-inset-bottom)); } }
+@media (max-width: 760px) { .tv-bar { bottom: calc(106px + var(--safe-bottom)); } }
 
 /* Disk health */
 .health { display: flex; align-items: center; gap: 7px; margin-top: 4px; font-size: 13px; color: var(--muted); }
@@ -527,7 +531,7 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
 .cleanup-bar { position: sticky; bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
                padding: 12px 16px; border-radius: 14px; background: var(--panel); backdrop-filter: blur(24px);
                box-shadow: 0 10px 40px rgba(0,0,0,.2); }
-@media (max-width: 760px) { .cleanup-bar { bottom: calc(90px + env(safe-area-inset-bottom)); } }
+@media (max-width: 760px) { .cleanup-bar { bottom: calc(90px + var(--safe-bottom)); } }
 
 /* --- Picking many items, to act on them together ----------------------- */
 .pick-mark { display: none; position: absolute; left: 8px; top: 8px; z-index: 1; width: 24px; height: 24px; border-radius: 50%;
@@ -554,7 +558,7 @@ body.picking .month-pick { display: inline; }
 .select-bar.busy { pointer-events: none; }
 .select-bar.busy .pick-actions, .select-bar.busy .pick-row:first-child { opacity: .5; }
 @media (max-width: 760px) {
-  .select-bar { bottom: calc(90px + env(safe-area-inset-bottom)); padding: 10px 12px; }
+  .select-bar { bottom: calc(90px + var(--safe-bottom)); padding: 10px 12px; }
   .select-bar .btn span { display: inline; }
   #select-btn span { display: inline; }
   .pick-actions { flex-wrap: nowrap; gap: 4px; }
