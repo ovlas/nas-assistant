@@ -55,6 +55,8 @@ const ICON_PATHS = {
   // The current Home Assistant logo: blue house with the white circuit "tree".
   haLogo: '<path d="M12 2.6 21 10.3V20a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 20v-9.7z" fill="#18BCF2" stroke="#18BCF2" stroke-width="1.6" stroke-linejoin="round"/><g stroke="#fff" stroke-width="1.35" fill="none" stroke-linecap="round"><path d="M12 21.6V10.6M12 17.2 8.9 14.1M12 14.9l3.1-3.1"/></g><g fill="#fff" stroke="none"><circle cx="12" cy="9.4" r="1.45"/><circle cx="8.1" cy="13.3" r="1.3"/><circle cx="15.9" cy="11" r="1.3"/></g>',
   tv: '<rect x="3" y="4.5" width="18" height="12.5" rx="2.5"/><path d="M8.5 20.5h7M12 17v3.5"/>',
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  warn: '<path d="M12 3.5 21.5 20h-19z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/>',
   eject: '<path d="M12 4.5 4.5 13h15z"/><path d="M5 17.5h14"/>',
   album: '<rect x="3" y="7" width="14" height="13" rx="2.5"/><path d="M7 4h11.5A2.5 2.5 0 0 1 21 6.5V16"/><path d="M3.5 17l4-4 3 3 2-2 4 4"/>',
   dossier: '<path d="M3 8a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 13h8M8 16.5h5"/>',
@@ -2470,8 +2472,52 @@ async function renderDisks() {
     page.append(el("p", "card-sub", t("healthAllowText")), allow);
   }
   page.append(el("p", "notice hint", t("diskNotListed")));
-  const tvCard = await dlnaCard();
-  if (tvCard && !stale(seq)) page.append(tvCard);
+  const [tvCard, phones] = await Promise.all([dlnaCard(), alertsCard()]);
+  if (stale(seq)) return;
+  if (phones) page.append(phones);
+  if (tvCard) page.append(tvCard);
+}
+
+// Alerts on the phones: a disk that may be failing, a backup that didn't work reach the phones
+// with the Home Assistant app, even with NAS Assistant closed. Every phone, unless switched off here.
+async function alertsCard() {
+  let phones;
+  try { ({ phones } = await api("api/alerts/phones")); } catch { return null; }
+  const node = el("section", "card disk-card-big alerts-card");
+  const head = el("header", "card-head");
+  const appIcon = el("div", "app-icon");
+  appIcon.style.background = APP_COLORS.trash;
+  appIcon.append(iconEl("bell"));
+  const titles = el("div", "card-titles");
+  titles.append(el("h2", "", t("alertsTitle")), el("div", "card-sub", t("alertsSub")));
+  head.append(appIcon, titles);
+  const body = el("div", "card-body");
+  if (!phones.length) body.append(el("p", "card-sub", t("alertsNoPhones")));
+  for (const phone of phones) {
+    const row = el("div", "phone-alert");
+    const name = el("label", "phone-alert-name");
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = phone.on;
+    box.onchange = async () => {
+      box.disabled = true;
+      try { await post("api/alerts/phones", { id: phone.id, on: box.checked ? "1" : "0" }); }
+      catch (err) { box.checked = !box.checked; alert(err.message); }
+      box.disabled = false;
+    };
+    name.append(box, iconEl("phone"), el("span", "", phone.name));
+    const test = el("button", "btn link subtle", t("alertsTest"));
+    test.onclick = async () => {
+      test.disabled = true;
+      try { await post("api/alerts/test", { id: phone.id }); test.textContent = t("alertsTestSent"); }
+      catch (err) { alert(err.message); }
+      test.disabled = false;
+    };
+    row.append(name, test);
+    body.append(row);
+  }
+  node.append(head, body);
+  return node;
 }
 
 // TVs of the house: the DLNA media server, Family only, on or off.
@@ -4243,9 +4289,9 @@ let lastDiskState = null;
 
 async function loadStatus() {
   try {
-    const { disk, usage, new_disks: newDisks } = await api("api/status");
+    const { disk, usage, new_disks: newDisks, alerts } = await api("api/status");
     lastDiskState = disk;
-    showDiskBanner(newDisks || []);
+    showDiskBanner(newDisks || [], alerts || []);
     showSetup(disk !== "mounted", disk);
     if (disk !== "mounted") {
       $("disk-label").textContent = t(disk === "missing" ? "diskMissing" : disk === "ejected" ? "diskEjectedShort" : "diskNone");
@@ -4345,10 +4391,23 @@ async function loadNasCandidates() {
 }
 
 // "New disk connected": the user decides what it is for.
-function showDiskBanner(newDisks) {
+function showDiskBanner(newDisks, alerts = []) {
   const banner = $("disk-banner");
-  banner.hidden = !newDisks.length;
+  banner.hidden = !newDisks.length && !alerts.length;
   banner.replaceChildren();
+  // A disk that may be failing, a backup that didn't work: on top, until "Got it".
+  for (const alert of alerts) {
+    const row = el("div", `disk-banner-row alert-${alert.level}`);
+    row.append(iconEl("warn"), el("span", "", alert.message));
+    const look = el("button", "btn primary", t("alertSee"));
+    look.onclick = () => go("personal", alert.key.startsWith("backup") ? "home" : "disks");
+    const ok = el("button", "btn", t("alertGotIt"));
+    ok.onclick = async () => { await post("api/alerts/seen", { key: alert.key }); loadStatus(); };
+    const actions = el("div", "alert-actions");
+    actions.append(look, ok);
+    row.append(actions);
+    banner.append(row);
+  }
   for (const disk of newDisks) {
     const row = el("div", "disk-banner-row");
     row.append(iconEl("disk"), el("span", "", t("newDiskBanner", { name: disk.name })));
@@ -4365,8 +4424,8 @@ function showDiskBanner(newDisks) {
 setInterval(async () => {
   if (!$("viewer").hidden) return;
   try {
-    const { disk, new_disks: newDisks } = await api("api/status");
-    showDiskBanner(newDisks || []);
+    const { disk, new_disks: newDisks, alerts } = await api("api/status");
+    showDiskBanner(newDisks || [], alerts || []);
     if (disk === lastDiskState) return;
     if (disk === "mounted" && lastDiskState !== null) return location.reload();  // the NAS is back
     loadStatus();

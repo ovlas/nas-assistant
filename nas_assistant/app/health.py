@@ -13,18 +13,18 @@ import asyncio
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 from typing import Dict, List, Optional
 
-import aiohttp
+from . import alerts
 
 log = logging.getLogger("uvicorn.error")
 
 CHECK_SECONDS = 6 * 3600
 HOT_C = 55
 _results: Dict[str, dict] = {}  # disk path -> last health
-_notified: Dict[str, str] = {}  # disk path -> state already notified
 
 
 _why: Dict[str, str] = {}  # device -> why it couldn't be read (for the log and the page)
@@ -103,24 +103,18 @@ def get(device: str) -> Optional[dict]:
     return _results.get(device)
 
 
-async def _notify(device: str, model: str, result: dict) -> None:
-    token = os.environ.get("SUPERVISOR_TOKEN")
-    if not token:
-        return
-    title = "NAS Assistant"
-    reasons = ", ".join(result["reasons"])
-    if result["state"] == "failing":
-        message = f"The disk {model or device} may be failing ({reasons}). Copy what matters elsewhere and replace it."
-    else:
-        message = f"The disk {model or device} needs attention ({reasons}). See NAS Assistant → Disks."
-    try:
-        async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {token}"},
-                                         timeout=aiohttp.ClientTimeout(total=10)) as session:
-            await session.post("http://supervisor/core/api/services/persistent_notification/create",
-                               json={"title": title, "message": message,
-                                     "notification_id": f"nas_assistant_health_{abs(hash(device))}"})
-    except (aiohttp.ClientError, TimeoutError):
-        pass
+def alert_key(device: str, model: str) -> str:
+    """The same disk keeps its alert across restarts, even if it becomes /dev/sdc instead of /dev/sdb."""
+    return "disk_" + re.sub(r"[^a-z0-9]+", "_", (model or device).lower()).strip("_")
+
+
+async def _tell(device: str, model: str, result: dict) -> None:
+    """Warn once when a disk gets worse; the alert goes away when it is fine again."""
+    key, state = alert_key(device, model), result.get("state", "unknown")
+    if state in ("warning", "failing"):
+        await alerts.raise_alert(key, f"disk_{state}", why_codes=result.get("reasons") or [], name=model or device)
+    elif state == "good":
+        await alerts.clear(key)
 
 
 async def watch(list_disks) -> None:
@@ -132,12 +126,7 @@ async def watch(list_disks) -> None:
             results = await asyncio.get_running_loop().run_in_executor(
                 None, check, [d for d, _, _ in disks], {d: parts for d, _, parts in disks})
             for device, model, _ in disks:
-                result = results.get(device) or {}
-                state = result.get("state", "unknown")
-                if state in ("warning", "failing") and _notified.get(device) != state:
-                    log.warning("Disk %s health: %s %s", device, state, result.get("reasons"))
-                    await _notify(device, model, result)
-                _notified[device] = state
+                await _tell(device, model, results.get(device) or {})
         except Exception as err:  # keep watching whatever happens
             log.warning("Disk health check: %s", err)
         await asyncio.sleep(CHECK_SECONDS)

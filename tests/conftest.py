@@ -26,6 +26,7 @@ os.environ.update({
     # Moving the NAS to another disk: its state and the new disk, in the temporary folder too.
     "NAS_MOVE_FILE": str(ROOT / "move.json"),
     "NAS_MOVE_ROOT": str(ROOT / "move"),
+    "NAS_ALERTS_FILE": str(ROOT / "alerts.json"),
 })
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 

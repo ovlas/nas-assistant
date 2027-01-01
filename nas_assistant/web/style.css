@@ -384,6 +384,19 @@ dialog input { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px s
                    background: var(--panel); box-shadow: var(--shadow); backdrop-filter: blur(24px); font-weight: 500; }
 .disk-banner-row > i { width: 22px; height: 22px; color: var(--accent); }
 .disk-banner-row > span { flex: 1; min-width: 180px; }
+.disk-banner-row.alert-danger { background: rgba(255,69,58,.12); }
+.disk-banner-row.alert-danger > i { color: #ff453a; }
+.disk-banner-row.alert-warning { background: rgba(255,159,10,.14); }
+.disk-banner-row.alert-warning > i { color: #ff9f0a; }
+.alert-actions { display: flex; gap: 8px; flex-basis: 100%; padding-left: 34px; }
+.alerts-card .card-sub { white-space: normal; }
+.alerts-card .card-head { flex-wrap: nowrap; }
+.alerts-card .card-titles { flex: 1; min-width: 0; }
+.phone-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; }
+.phone-alert-name { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
+.phone-alert-name input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+.phone-alert-name i { width: 20px; height: 20px; flex: none; color: var(--muted); }
+.phone-alert-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .disk-info .btn { margin-top: 10px; }
 
 /* --- Disks page ---------------------------------------------------------- */

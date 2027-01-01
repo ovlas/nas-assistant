@@ -25,7 +25,7 @@ from typing import Optional
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
 
-from . import disks, storage
+from . import alerts, disks, storage
 
 log = logging.getLogger("uvicorn.error")
 
@@ -221,6 +221,12 @@ def run() -> dict:
             data["last_ok"] = result["end"]
         _save(data)
         _lock.release()
+        if result["ok"]:
+            for key in ("backup_failed", "backup_late", "backup_missing"):
+                alerts.run_soon(alerts.clear(key))
+        else:
+            alerts.run_soon(alerts.raise_alert("backup_failed", "backup_failed",
+                                               why=(result.get("message") or "?")[:160]))
         log.info("Backup %s: %s", "done" if result["ok"] else "failed",
                  {k: v for k, v in result.items() if k != "message"} | {"message": result.get("message", "")[:200]})
     return result
@@ -263,15 +269,39 @@ async def _run_logged() -> None:
         log.warning("Backup not started: %s", err.detail)
 
 
+LATE_DAYS = 3
+
+
+def expected() -> bool:
+    """A backup disk was chosen (plugged in or not): backups are expected every night."""
+    from . import grants
+    return STATE == "mounted" or bool(grants.chosen().get("backup_device"))
+
+
+async def _nightly() -> None:
+    """The nightly backup, or the alert saying why there was none."""
+    if STATE == "mounted":
+        await _run_logged()
+    elif expected():
+        await alerts.raise_alert("backup_missing", "backup_missing")
+    last_ok = _load().get("last_ok") or 0
+    if expected() and last_ok and time.time() - last_ok > LATE_DAYS * 86400:
+        await alerts.raise_alert("backup_late", "backup_late", days=int((time.time() - last_ok) // 86400))
+
+
 async def scheduler() -> None:
     """Daily backups at backup_time. If the last one is over a day old
     (Home Assistant was off at night), catch up a few minutes after start."""
-    if STATE != "mounted":
+    alerts.bind_loop()
+    if not expected():
         return
     last_ok = _load().get("last_ok") or 0
-    if time.time() - last_ok > 25 * 3600:
+    if STATE == "mounted" and time.time() - last_ok > 25 * 3600:
         await asyncio.sleep(5 * 60)
         await _run_logged()
     while True:
         await asyncio.sleep(max(1, (next_run() - datetime.now()).total_seconds()))
-        await _run_logged()
+        try:
+            await _nightly()
+        except Exception as err:  # noqa: BLE001 - the next night comes anyway
+            log.warning("Nightly backup: %s", err)

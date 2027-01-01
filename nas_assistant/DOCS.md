@@ -174,8 +174,21 @@ take a while; later searches only read what changed.
 
 Every 6 hours NAS Assistant reads each disk's SMART data: the overall verdict, temperature, hours on, and the
 counters that grow before a failure (replaced, unreadable and lost sectors; wear and media errors on SSDs). The Disks
-page shows it next to each disk (**Check the disks' health now** reads it at once). A disk that gets worse raises a
-Home Assistant notification. Some USB enclosures don't pass SMART on: their health shows as unknown, never as good.
+page shows it next to each disk (**Check the disks' health now** reads it at once). Some USB enclosures don't pass
+SMART on: their health shows as unknown, never as good.
+
+### Alerts on the phone
+
+Two things are worth knowing even with NAS Assistant closed: **a disk that may be failing** (its health turns to
+"needs attention" or "may be failing") and **a backup that didn't work** (it failed, the backup disk wasn't connected
+at night, or no backup has worked for 3 days). Each one goes out once, when it starts, and in Home Assistant's language:
+
+- a push on the phones with the Home Assistant app (tapping it opens NAS Assistant; a failing disk is sent as urgent);
+- a Home Assistant notification, which goes away by itself when the problem is over (a disk fine again, a backup done);
+- a banner at the top of NAS Assistant for administrators, with **See** and **Got it**.
+
+On the Disks page, **Alerts on the phone** lists the phones (every phone with the Home Assistant app gets the alerts
+at first): untick the ones that shouldn't, and **Send a test** checks that one receives them.
 
 ## Plug and play
 

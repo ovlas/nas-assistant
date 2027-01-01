@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from urllib.parse import urlencode, quote
 
 from . import move as nas_move
-from . import albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, shares, storage, tv, webdav
+from . import alerts, albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, shares, storage, tv, webdav
 from .auth import User, admin_user, avatar, current_user
 from .kinds import media_kind
 
@@ -555,7 +555,36 @@ async def status(user: User = Depends(current_user)):
     result = {"disk": state, "usage": storage.usage() if state == "mounted" else None}
     if user.is_admin:
         result["new_disks"] = list(plugplay.new_disks.values())  # plugged in, waiting for a choice
+        result["alerts"] = [a for a in alerts.active() if not a.get("seen")]  # a failing disk, a failed backup
     return result
+
+
+@app.post("/api/alerts/seen")
+async def alert_seen(request: Request, user: User = Depends(admin_user)):
+    """"Got it" on an alert banner."""
+    (key,) = await _fields(request, "key")
+    alerts.seen(key)
+    return {"ok": True}
+
+
+@app.get("/api/alerts/phones")
+async def alert_phones(user: User = Depends(admin_user)):
+    """The phones with the Home Assistant app, and which ones get the alerts."""
+    return {"phones": await alerts.phones()}
+
+
+@app.post("/api/alerts/phones")
+async def alert_phone_set(request: Request, user: User = Depends(admin_user)):
+    phone, on = await _fields(request, "id", "on")
+    return {"phones": await alerts.set_phone(phone, on == "1")}
+
+
+@app.post("/api/alerts/test")
+async def alert_test(request: Request, user: User = Depends(admin_user)):
+    (phone,) = await _fields(request, "id")
+    if not await alerts.test(phone):
+        raise HTTPException(502, "The test alert didn't go out")
+    return {"ok": True}
 
 
 @app.get("/api/disks")
