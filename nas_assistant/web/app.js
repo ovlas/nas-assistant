@@ -1078,7 +1078,8 @@ async function renderHome() {
     backupCard(state.backup),
     trashCard(data.trash),
     collectionsCard(state.collections.collections),
-    devicesCard(state.devices),
+    // With Immich on, the phone is backed up by the Immich app: the other ways are in Phone backup.
+    state.immich && state.immich.active ? document.createDocumentFragment() : devicesCard(state.devices),
     favoritesCard(data.favorites),
   );
 }
@@ -1174,6 +1175,12 @@ async function renderPhone() {
   if (stale(seq)) return;
   paintPhoneNav();
   $("disks").append(immichCard(state.immich));
+  // The other ways, without Immich (the NAS Assistant app, the iOS Shortcut), and the devices paired that way.
+  try {
+    state.devices = await api("api/devices");
+  } catch { return; }
+  if (stale(seq)) return;
+  $("disks").append(el("h2", "section-title", t("devicesOtherWays")), devicesCard(state.devices));
 }
 
 function immichCard(info) {
@@ -2278,40 +2285,11 @@ function askInitialize(disk, part) {
 // Music Assistant does; the Home Assistant button brings its menu back.
 if (window.parent !== window) {
   document.documentElement.classList.add("in-ha");  // Home Assistant keeps clear of the notch and home bar
-  paintHomeAssistantEdges();
   window.parent.postMessage({ type: "home-assistant/subscribe-properties", kioskMode: true }, "*");
   for (const id of ["ha-menu", "ha-menu-fab"]) {
     $(id).hidden = false;
     $(id).onclick = () => window.parent.postMessage({ type: "home-assistant/toggle-menu" }, "*");
   }
-}
-
-// On a phone the Home Assistant app leaves a band above the page (the notch) and one below
-// (the home bar), in its own grey. NAS Assistant is on Home Assistant's own address (Ingress),
-// so while it is open it paints them in its colours: the light blue above, the menu bar's
-// colour below, and the screen looks all one. Only the background colour of the elements
-// holding this page is touched, and it is put back as soon as the page goes away.
-function paintHomeAssistantEdges() {
-  let frame;
-  try { frame = window.frameElement; } catch { return; }  // not the same address: leave it alone
-  if (!frame) return;
-  const held = [];
-  for (let node = frame; node; ) {
-    node = node.parentElement || (node.parentNode && node.parentNode.host) || null;  // through shadow roots too
-    if (node) held.push(node);
-  }
-  const before = held.map((node) => node.style.background);
-  const paint = () => {
-    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-    const [top, bottom] = dark ? ["#0f47a8", "#061134"] : ["#e1ecfc", "#dbe7f9"];
-    for (const node of held) node.style.background = `linear-gradient(to bottom, ${top} 50%, ${bottom} 50%)`;
-  };
-  const undo = () => held.forEach((node, i) => { node.style.background = before[i]; });
-  try {
-    paint();
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paint);
-    addEventListener("pagehide", undo);
-  } catch { undo(); }
 }
 
 function setCollapsed(collapsed) {
