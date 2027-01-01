@@ -268,6 +268,13 @@ with its short video. A file of that folder Immich doesn't know is never deleted
 first delete links the account once: it makes a new Immich password (the phone stays logged in; make a new one in
 **Phone backup** whenever needed). Copy a photo elsewhere if you want to keep it in another folder.
 
+**People and search, in Photos.** With search and faces on, Immich reads every photo of the Immich folder, and
+**Photos** shows what it found: a search field ("beach", "Christmas tree", "dog on the sofa": what the photo
+shows, or a file name, also outside the Immich folder) and a row of the people in your photos. Tap a face for
+their photos; name a person or hide them (their photos stay). It's the same as in the Immich app, without opening
+it, and each person sees only their own photos and people. Accounts linked before 1.2.30 link once more to show
+people (it makes a new Immich password, as above); search works right away.
+
 **How it works.** Everything Immich keeps is in the hidden `.immich` folder at the top of the NAS disk, and only
 that folder is given to Immich (its `localdisks` option): the rest of the disk stays out of its sight. Immich's
 database lives in the Postgres add-on, and Immich keeps a copy of it every night in `.immich/backups`, which the

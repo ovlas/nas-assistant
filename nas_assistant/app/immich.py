@@ -808,7 +808,7 @@ async def activate(user: User, lan_ip: str) -> dict:
     return {"email": mine.get("email"), "password": password, "server": server_url(lan_ip)}
 
 
-async def new_password(user: User, lan_ip: str, need_key: bool = False) -> dict:
+async def new_password(user: User, lan_ip: str, need_key: bool = False, renew: bool = False) -> dict:
     """A new Immich password (the phone stays logged in: Immich keeps its sessions). With it
     NAS Assistant also gets the key it deletes photos with, if it has none yet."""
     account = linked(user.id)
@@ -816,15 +816,16 @@ async def new_password(user: User, lan_ip: str, need_key: bool = False) -> dict:
         raise HTTPException(409, "Immich is not active for you")
     password = _password()
     await _admin("PATCH", f"/admin/users/{account['immich_id']}", {"password": password, "shouldChangePassword": False})
-    if not account.get("api_key") and not await _keep_key(user.id, account.get("email"), password) and need_key:
+    if (renew or not account.get("api_key")) and not await _keep_key(user.id, account.get("email"), password) \
+            and need_key:
         raise HTTPException(502, "Immich: your account could not be linked, try again")
     return {"email": account.get("email"), "password": password, "server": server_url(lan_ip)}
 
 
 async def link(user: User, lan_ip: str) -> dict:
-    """For accounts made before 1.2.14, which have no key: one is made, with a new password
-    (only Immich knows the old one)."""
-    return await new_password(user, lan_ip, need_key=True)
+    """For accounts whose key is missing (made before 1.2.14) or can't see people (made before
+    1.2.30): a new key is made, with a new password (only Immich knows the old one)."""
+    return await new_password(user, lan_ip, need_key=True, renew=True)
 
 
 async def progress(user: User) -> dict:
@@ -902,7 +903,10 @@ async def status(user: User, lan_ip: str) -> dict:
 # Immich is the one that knows what is in its trash: photos deleted in the Immich app show
 # up in Recently deleted too, and the ones put back there show again here.
 
-KEY_PERMISSIONS = ["asset.read", "asset.view", "asset.delete"]
+# Reading and deleting the user's photos, and the people Immich found in them (faces: see
+# them, name them, hide one). Keys made before 1.2.30 have no person.* rights: linking once
+# more makes a new key (see discover).
+KEY_PERMISSIONS = ["asset.read", "asset.view", "asset.delete", "person.read", "person.update"]
 TRASH_PREFIX = "immich-"  # ids of Immich's trash items in Recently deleted
 LINK_NEEDED = "Link your Immich account to delete its photos from here"
 SYNC_SECONDS = 15 * 60
@@ -911,8 +915,10 @@ _trash_days: Dict[str, float] = {}
 
 
 async def _keep_key(user_id: str, email: Optional[str], password: str) -> bool:
-    """Log in as the user once and keep a key of theirs (only for deleting photos)."""
+    """Log in as the user once and keep a key of theirs (their photos and people, nothing else).
+    An older key of NAS Assistant's, if there was one, is deleted in Immich: one key per person."""
     config = _load()
+    used: List[str] = []
     try:
         login = await _api("POST", "/auth/login", {"email": email, "password": password}, config=config) or {}
         token = login.get("accessToken", "")
@@ -921,10 +927,18 @@ async def _keep_key(user_id: str, email: Optional[str], password: str) -> bool:
             try:
                 created = await _api("POST", "/api-keys", {"name": "NAS Assistant", "permissions": permissions},
                                      token=token, config=config) or {}
+                used = permissions
                 break
             except ImmichError as err:
                 if err.status != 400:
                     raise
+        new_id = (created.get("apiKey") or {}).get("id")
+        try:
+            for old in await _api("GET", "/api-keys", token=token, config=config) or []:
+                if old.get("name") == "NAS Assistant" and new_id and old.get("id") != new_id:
+                    await _api("DELETE", f"/api-keys/{old['id']}", token=token, config=config)
+        except ImmichError:
+            pass  # an old key left behind harms nothing: it is still theirs alone
         try:
             await _api("POST", "/auth/logout", token=token, config=config)  # no session left behind
         except ImmichError:
@@ -938,6 +952,7 @@ async def _keep_key(user_id: str, email: Optional[str], password: str) -> bool:
     if not key or not account:
         return False
     account["api_key"] = key
+    account["key_permissions"] = used
     _save(config)
     return True
 
@@ -1259,3 +1274,197 @@ async def keep_in_step() -> None:
                     await sync(user_id)
                 except Exception as err:  # Immich restarting: next round
                     log.info("Immich trash of %s: %s", user_id, err)
+
+
+# --- People and search in the Photos page ------------------------------------------------------
+#
+# Immich's machine learning reads every photo of the Immich folder: who is in it (faces) and
+# what it shows (smart search: "beach", "Christmas tree", "dog on the sofa"). The Photos page
+# shows both, so nobody needs the Immich app for them: people in a row of faces, search in a
+# field. Everything goes as the user, with their own key: the administrator's key never reads
+# anybody's photos or people. What Immich finds comes back as files of the gallery (the same
+# items, so the viewer, the TV, favorites and deleting work as everywhere).
+
+PEOPLE_LINK_NEEDED = "Link your Immich account again to see the people in your photos here"
+SEARCH_OFF = "Search and faces are off in Immich"
+SEARCH_PAGE = 100
+SEARCH_MAX = 300           # the best matches: past these, the results make little sense
+PERSON_PAGE = 250
+PERSON_MAX = 5000
+PEOPLE_MAX = 100
+_features: Dict[str, object] = {"at": 0.0, "value": {}}
+
+
+async def _fetch(method: str, path: str, *, key: str, config: Optional[dict] = None,
+                 timeout: float = 30) -> Tuple[bytes, str]:
+    """An Immich answer that isn't JSON (a picture): its bytes and content type."""
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
+            async with session.request(method, f"{_url(config)}/api{path}", headers={"x-api-key": key}) as resp:
+                data = await resp.read()
+                if resp.status >= 300:
+                    raise ImmichError(resp.status, resp.reason or "error")
+                return data, resp.content_type or "image/jpeg"
+    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        raise ImmichError(0, f"Immich is not reachable ({err.__class__.__name__})")
+
+
+async def _as_user(user_id: str, method: str, path: str, body: Optional[dict] = None, *,
+                   picture: bool = False) -> object:
+    """An Immich call as the user. A key without the right for it (made before people were
+    shown here) asks to link once more, as a missing key does."""
+    config = _load()
+    account = (config.get("users") or {}).get(user_id) or {}
+    if not account.get("api_key"):
+        raise HTTPException(409, LINK_NEEDED)
+    try:
+        if picture:
+            return await _fetch(method, path, key=account["api_key"], config=config)
+        return await _api(method, path, body, key=account["api_key"], config=config)
+    except ImmichError as err:
+        if err.status == 401:
+            config = _load()
+            ((config.get("users") or {}).get(user_id) or {}).pop("api_key", None)
+            _save(config)
+            raise HTTPException(409, LINK_NEEDED)
+        if err.status == 403:
+            raise HTTPException(409, PEOPLE_LINK_NEEDED)
+        if err.status in (400, 404):
+            raise HTTPException(404, f"Immich: {err}")
+        log.warning("Immich %s %s: %s", method, path, err)
+        raise HTTPException(503 if err.status in (0, 502, 503) else 502, f"Immich: {err}")
+
+
+async def _server_features(config: dict) -> dict:
+    """What Immich's machine learning does now (smart search, faces); asked every few minutes."""
+    if time.monotonic() - float(_features["at"]) < 300 and _features["value"]:
+        return dict(_features["value"])
+    try:
+        found = await _api("GET", "/server/features", key=config.get("api_key", ""), config=config, timeout=5) or {}
+    except ImmichError:
+        found = {}
+    if found:
+        _features.update(at=time.monotonic(), value=found)
+    return dict(found)
+
+
+def _person(p: dict) -> dict:
+    return {"id": p.get("id"), "name": p.get("name") or "", "hidden": bool(p.get("isHidden")),
+            "favorite": bool(p.get("isFavorite"))}
+
+
+async def discover(user: User) -> dict:
+    """What the Photos page can offer this person: search, and the people Immich found."""
+    config = _load()
+    account = (config.get("users") or {}).get(user.id)
+    if not config.get("api_key") or not account:
+        return {"active": False}
+    features = await _server_features(config)
+    on = search_on(config)
+    result = {"active": True, "search": on and features.get("smartSearch", True) is not False,
+              "faces": on and features.get("facialRecognition", True) is not False,
+              "people": [], "hidden": 0, "link_needed": False}
+    if not result["faces"]:
+        return result
+    try:
+        found = await _as_user(user.id, "GET", f"/people?withHidden=false&size={PEOPLE_MAX}") or {}
+    except HTTPException as err:
+        if err.status_code == 409:  # a key from before people were shown here, or none
+            result["link_needed"] = True
+            return result
+        result["error"] = err.detail
+        return result
+    people = found.get("people") if isinstance(found, dict) else found
+    result["people"] = [_person(p) for p in people or [] if not p.get("isHidden")]
+    result["hidden"] = int(found.get("hidden") or 0) if isinstance(found, dict) else 0
+    return result
+
+
+def _check_id(value: str) -> str:
+    if not _UUID.match(value or ""):
+        raise HTTPException(400, "Invalid id")
+    return value
+
+
+async def person_picture(user: User, person_id: str) -> Tuple[bytes, str]:
+    return await _as_user(user.id, "GET", f"/people/{_check_id(person_id)}/thumbnail", picture=True)
+
+
+async def update_person(user: User, person_id: str, name: Optional[str] = None,
+                        hidden: Optional[bool] = None) -> dict:
+    """Name a person, or hide them from the row (their photos stay, as in Immich)."""
+    body: Dict[str, object] = {}
+    if name is not None:
+        body["name"] = name.strip()[:100]
+    if hidden is not None:
+        body["isHidden"] = bool(hidden)
+    if not body:
+        raise HTTPException(400, "Nothing to change")
+    path = f"/people/{_check_id(person_id)}"
+    try:
+        found = await _as_user(user.id, "PATCH", path, body)  # Immich 4
+    except HTTPException as err:
+        if err.status_code != 404:
+            raise
+        found = await _as_user(user.id, "PUT", path, body)  # Immich before 4
+    return _person(found or {"id": person_id, **body})
+
+
+def _as_items(user: User, assets: List[dict]) -> List[dict]:
+    """Immich's photos -> the same photos in the user's gallery (only those that are there:
+    not in Immich's trash, not the video half of a Live Photo)."""
+    items = media.gallery(user, "personal")
+    by_path = {i["path"]: i for i in items}
+    by_fold = {i["path"].casefold(): i for i in items}  # exFAT: the case may differ
+    found, seen = [], set()
+    for asset in assets:
+        if asset.get("visibility") == "hidden" or asset.get("isTrashed"):
+            continue
+        path = _space_path(user.id, asset.get("originalPath", ""))
+        item = by_path.get(path) or by_fold.get(path.casefold())
+        if item and item["path"] not in seen:
+            seen.add(item["path"])
+            found.append(item)
+    return found
+
+
+async def _pages(user: User, path: str, body: dict, size: int, most: int) -> List[dict]:
+    assets: List[dict] = []
+    page: object = 1
+    while page and len(assets) < most:
+        found = await _as_user(user.id, "POST", path, {**body, "size": size, "page": int(page)}) or {}
+        block = found.get("assets") or {}
+        assets += block.get("items") or []
+        nxt = block.get("nextPage")
+        page = int(nxt) if nxt not in (None, "") and str(nxt).isdigit() else None
+    return assets[:most]
+
+
+async def person_photos(user: User, person_id: str) -> List[dict]:
+    """Every photo a person is in, newest first."""
+    _check_id(person_id)
+    assets = await _pages(user, "/search/metadata", {"personIds": [person_id], "order": "desc"},
+                          PERSON_PAGE, PERSON_MAX)
+    items = _as_items(user, assets)
+    return sorted(items, key=lambda i: i["taken"], reverse=True)
+
+
+async def search(user: User, query: str) -> List[dict]:
+    """Photos for words: by what they show (Immich's smart search), best match first; files
+    whose name has the words come first, also outside the Immich folder."""
+    query = " ".join((query or "").split())[:200]
+    if not query:
+        return []
+    by_name = [i for i in media.gallery(user, "personal") if query.casefold() in i["name"].casefold()]
+    config = _load()
+    account = (config.get("users") or {}).get(user.id)
+    if not config.get("api_key") or not account:
+        return by_name
+    features = await _server_features(config)
+    if not search_on(config) or features.get("smartSearch", True) is False:
+        if by_name:
+            return by_name
+        raise HTTPException(409, SEARCH_OFF)
+    assets = await _pages(user, "/search/smart", {"query": query}, SEARCH_PAGE, SEARCH_MAX)
+    seen = {i["path"] for i in by_name}
+    return by_name + [i for i in _as_items(user, assets) if i["path"] not in seen]

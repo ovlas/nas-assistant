@@ -12,7 +12,7 @@ from fastapi import HTTPException
 
 from conftest import NAS, as_user
 
-from nas_assistant.app import backup, immich, storage
+from nas_assistant.app import backup, immich, media, storage
 
 REPO = "db21ed7f"
 UUID = "1a2b-3c4d"
@@ -37,8 +37,12 @@ class FakeHome:
         self.started_on_nas = True
         self.jobs_dropped = False
         self.user_keys = {}  # a user's own key -> their Immich id
+        self.key_perms = {}  # a user's own key -> its permissions
+        self.key_ids = {}  # a user's own key -> its id in Immich ("k-1"), named "NAS Assistant"
         self.assets = []  # photos in Immich: {"id", "ownerId", "originalPath", "visibility", ...}
         self.trash_days = 30
+        self.faces = []  # people Immich found: {"id", "ownerId", "name", "isHidden", "assets": [ids]}
+        self.ml = True  # machine learning on: smart search and faces
 
     def add_photo(self, user, rel, data=b"photo", motion=None, owner="im-1"):
         """A photo Immich filed (and its file on the disk); motion: the video of a Live Photo."""
@@ -145,10 +149,22 @@ class FakeHome:
                 assert body["permissions"] == ["all"]
                 self.keys.append(f"key{len(self.keys) + 1}")
                 return {"secret": self.keys[-1]}
+            owner = token[len("token-"):]
+            if method == "GET":
+                return [{"id": self.key_ids[k], "name": "NAS Assistant"} for k, o in self.user_keys.items() if o == owner]
             assert token.startswith("token-im-") and body["permissions"] == immich.KEY_PERMISSIONS
-            secret = f"user-key-{len(self.user_keys) + 1}"
-            self.user_keys[secret] = token[len("token-"):]
-            return {"secret": secret}
+            secret = f"user-key-{len(self.key_ids) + 1}"
+            self.user_keys[secret] = owner
+            self.key_perms[secret] = list(body["permissions"])
+            self.key_ids[secret] = f"k-{len(self.key_ids) + 1}"
+            return {"secret": secret, "apiKey": {"id": self.key_ids[secret], "name": "NAS Assistant"}}
+        if path.startswith("/api-keys/") and method == "DELETE":
+            gone = next(k for k, i in self.key_ids.items() if i == path.split("/")[2])
+            assert self.user_keys[gone] == token[len("token-"):]  # only their own keys
+            del self.user_keys[gone]
+            return None
+        if path == "/server/features":
+            return {"smartSearch": self.ml, "facialRecognition": self.ml, "trash": True}
         if path == "/system-config":
             if method == "PUT":
                 self.config = body
@@ -171,19 +187,51 @@ class FakeHome:
             person = next(p for p in self.people if p["id"] == user_id)
             person.update(body)
             return person
+        # People, as the user with their own key, and only with a key that has the right.
+        if path.startswith("/people"):
+            owner = self.user_keys.get(key)
+            if not owner:
+                raise immich.ImmichError(401, "Invalid API key")
+            need = "person.read" if method == "GET" else "person.update"
+            if need not in self.key_perms[key] and "all" not in self.key_perms[key]:
+                raise immich.ImmichError(403, f"Missing required permission: {need}")
+            mine = [p for p in self.faces if p["ownerId"] == owner]
+            if path.startswith("/people?"):
+                shown = [p for p in mine if not p["isHidden"]]
+                return {"people": [{k: v for k, v in p.items() if k != "assets"} for p in shown],
+                        "hidden": len(mine) - len(shown), "total": len(mine)}
+            person = next((p for p in mine if p["id"] == path.split("/")[2]), None)
+            if not person:
+                raise immich.ImmichError(400, "Not found or no person.read access")
+            if method in ("PATCH", "PUT"):
+                person.update(body)
+                return {k: v for k, v in person.items() if k != "assets"}
         # As a user, with their own key: only their own photos (the administrator can't).
-        if path in ("/search/metadata", "/assets", "/trash/restore/assets", "/trash/empty") or \
+        if path in ("/search/metadata", "/search/smart", "/assets", "/trash/restore/assets", "/trash/empty") or \
                 path.startswith("/assets/"):
             owner = self.user_keys.get(key)
             if not owner:
                 raise immich.ImmichError(401, "Invalid API key")
             mine = [a for a in self.assets if a["ownerId"] == owner]
-            if path == "/search/metadata":
+            if path in ("/search/metadata", "/search/smart"):
                 found = [a for a in mine if body.get("withDeleted") or "trashedAfter" in body or not a["isTrashed"]]
                 if "trashedAfter" in body:
                     found = [a for a in found if a["isTrashed"]]
                 if "originalPath" in body:
                     found = [a for a in found if body["originalPath"].lower() in a["originalPath"].lower()]
+                if "personIds" in body:
+                    ids = {i for p in self.faces if p["id"] in body["personIds"] and p["ownerId"] == owner
+                           for i in p["assets"]}
+                    found = [a for a in found if a["id"] in ids]
+                if path == "/search/smart":
+                    if not self.ml:
+                        raise immich.ImmichError(400, "Smart search is not enabled")
+                    found = [a for a in found if body["query"].lower() in a.get("shows", [])]
+                if "page" in body:  # pages as Immich gives them: the next page's number, as text
+                    start = (body["page"] - 1) * body["size"]
+                    more = start + body["size"] < len(found)
+                    return {"assets": {"items": [dict(a) for a in found[start:start + body["size"]]],
+                                       "nextPage": str(body["page"] + 1) if more else None}}
                 return {"assets": {"items": [dict(a) for a in found], "nextPage": None}}
             if path.startswith("/assets/"):
                 return dict(next(a for a in mine if a["id"] == path.split("/")[2]))
@@ -210,12 +258,26 @@ class FakeHome:
                 return {"count": 0}
         raise immich.ImmichError(404, f"unexpected {method} {path}")
 
+    async def fetch(self, method, path, *, key, config=None, timeout=30):
+        """A person's face picture (not JSON)."""
+        owner = self.user_keys.get(key)
+        if not owner:
+            raise immich.ImmichError(401, "Invalid API key")
+        if "person.read" not in self.key_perms[key] and "all" not in self.key_perms[key]:
+            raise immich.ImmichError(403, "Missing required permission: person.read")
+        person = next((p for p in self.faces if p["id"] == path.split("/")[2] and p["ownerId"] == owner), None)
+        if not person:
+            raise immich.ImmichError(404, "Not found")
+        return b"face-" + person["id"].encode(), "image/jpeg"
+
 
 @pytest.fixture
 def home(monkeypatch, tmp_path):
     fake = FakeHome()
     monkeypatch.setattr(immich, "_sv", fake.sv)
     monkeypatch.setattr(immich, "_api", fake.api)
+    monkeypatch.setattr(immich, "_fetch", fake.fetch)
+    immich._features.update(at=0.0, value={})
     monkeypatch.setattr(immich, "CONFIG_FILE", tmp_path / "immich.json")
     monkeypatch.setattr(immich, "TOKEN", "supervisor-token")
     monkeypatch.setattr(immich, "REAL_MOUNTS", False)
@@ -235,6 +297,7 @@ def home(monkeypatch, tmp_path):
     shutil.rmtree(NAS / ".immich", ignore_errors=True)
     for user in ("alice1", "bob1", "admin1"):
         shutil.rmtree(NAS / "users" / user / "Immich", ignore_errors=True)
+        media.forget(user)  # the next tests see the gallery as it is now
 
 
 def set_up(home, search=True):
@@ -833,3 +896,144 @@ def test_favorites_of_a_live_photo_come_back_with_it(client, home, alice):
     assert client.post("/api/trash/restore", headers=alice, data={"id": item_id}).status_code == 200
     favs = sorted(e["path"] for e in client.get("/api/favorites", headers=alice).json()["entries"])
     assert favs == ["Immich/2026/12/IMG_0003.HEIC", "Immich/2026/12/IMG_0003.MOV"]
+
+
+# --- People and search in Photos ---------------------------------------------------------------
+
+def _faces(home, owner="im-1"):
+    """Two photos with Alice's mum in them, one with the beach; Immich found her face."""
+    mum1 = home.add_photo("alice1", "2026/07/IMG_0101.HEIC")
+    mum2 = home.add_photo("alice1", "2026/08/IMG_0102.HEIC")
+    beach = home.add_photo("alice1", "2026/08/IMG_0103.HEIC")
+    beach["shows"] = ["spiaggia", "mare"]
+    mum2["shows"] = ["spiaggia"]
+    home.faces.append({"id": "aaaaaaaa-0000-0000-0000-000000000001", "ownerId": owner, "name": "",
+                       "isHidden": False, "isFavorite": False, "assets": [mum1["id"], mum2["id"]]})
+    media.forget("alice1")
+    return mum1, mum2, beach
+
+
+def test_the_people_immich_found_show_in_photos_with_their_photos(client, home, alice):
+    set_up(home)
+    activate(client)
+    _faces(home)
+    info = client.get("/api/immich/discover", headers=alice).json()
+    assert info["active"] and info["search"] and info["faces"] and not info["link_needed"]
+    assert info["people"] == [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "", "hidden": False,
+                               "favorite": False}]
+    person = info["people"][0]["id"]
+    photos = client.get(f"/api/immich/people/{person}/photos", headers=alice).json()
+    # The same items as the gallery's (the viewer, the TV, favorites and deleting work as there)
+    assert sorted(i["path"] for i in photos["items"]) == ["Immich/2026/07/IMG_0101.HEIC", "Immich/2026/08/IMG_0102.HEIC"]
+    takens = [i["taken"] for i in photos["items"]]
+    assert takens == sorted(takens, reverse=True)  # newest first
+    assert {"name", "kind", "taken", "size", "v", "fav"} <= set(photos["items"][0])
+    assert photos["total"] == 2 and photos["images"] == 2
+    face = client.get(f"/api/immich/people/{person}/thumb", headers=alice)
+    assert face.status_code == 200 and face.content == b"face-" + person.encode()
+    assert face.headers["content-type"] == "image/jpeg" and "private" in face.headers["cache-control"]
+    # Named here, named in Immich too
+    assert client.post(f"/api/immich/people/{person}", data={"name": " Mamma "}, headers=alice).json()["name"] == "Mamma"
+    assert home.faces[0]["name"] == "Mamma"
+    # Hidden: out of the row (her photos stay)
+    client.post(f"/api/immich/people/{person}", data={"hidden": "1"}, headers=alice)
+    info = client.get("/api/immich/discover", headers=alice).json()
+    assert info["people"] == [] and info["hidden"] == 1
+    assert client.get(f"/api/immich/people/{person}/photos", headers=alice).json()["total"] == 2
+
+
+def test_search_finds_photos_by_what_they_show_and_files_by_name(client, home, alice):
+    set_up(home)
+    activate(client)
+    _, mum2, beach = _faces(home)
+    mine = NAS / "users" / "alice1" / "Foto"
+    mine.mkdir(parents=True, exist_ok=True)
+    (mine / "spiaggia di Eraclea.jpg").write_bytes(b"jpg")  # not in Immich: found by its name
+    media.forget("alice1")
+    found = client.get("/api/immich/search", params={"q": "  Spiaggia "}, headers=alice).json()
+    paths = [i["path"] for i in found["items"]]
+    assert paths[0] == "Foto/spiaggia di Eraclea.jpg"
+    assert sorted(paths[1:]) == ["Immich/2026/08/IMG_0102.HEIC", "Immich/2026/08/IMG_0103.HEIC"]
+    asked = [c for c in home.calls if c[:3] == ("immich", "POST", "/search/smart")]
+    assert asked and asked[-1][3]["query"] == "Spiaggia" and asked[-1][3]["page"] == 1
+    assert client.get("/api/immich/search", params={"q": "neve"}, headers=alice).json()["items"] == []
+    mine.joinpath("spiaggia di Eraclea.jpg").unlink()
+    media.forget("alice1")
+
+
+def test_many_results_come_in_pages_and_stop_at_the_best(client, home, alice, monkeypatch):
+    set_up(home)
+    activate(client)
+    for n in range(7):
+        home.add_photo("alice1", f"2026/08/IMG_{n:04d}.HEIC")["shows"] = ["mare"]
+    media.forget("alice1")
+    monkeypatch.setattr(immich, "SEARCH_PAGE", 3)
+    monkeypatch.setattr(immich, "SEARCH_MAX", 5)
+    found = client.get("/api/immich/search", params={"q": "mare"}, headers=alice).json()
+    assert found["total"] == 5
+    pages = [c[3]["page"] for c in home.calls if c[:3] == ("immich", "POST", "/search/smart")]
+    assert pages == [1, 2]
+
+
+def test_a_key_from_before_asks_to_link_once_then_people_show_and_the_old_key_goes(client, home, alice):
+    set_up(home)
+    activate(client)
+    _faces(home)
+    old = next(iter(home.user_keys))
+    home.key_perms[old] = ["asset.read", "asset.view", "asset.delete"]  # made before 1.2.30
+    info = client.get("/api/immich/discover", headers=alice).json()
+    assert info["link_needed"] and info["people"] == [] and info["search"]
+    r = client.get("/api/immich/people/aaaaaaaa-0000-0000-0000-000000000001/photos", headers=alice)
+    assert r.status_code == 200  # photos of a person are searched with asset.read: fine
+    r = client.get("/api/immich/people/aaaaaaaa-0000-0000-0000-000000000001/thumb", headers=alice)
+    assert r.status_code == 409 and r.json()["detail"] == immich.PEOPLE_LINK_NEEDED
+    assert client.post("/api/immich/link", headers=alice).status_code == 200
+    assert old not in home.user_keys and len(home.user_keys) == 1  # one key per person in Immich
+    new = next(iter(home.user_keys))
+    assert "person.read" in home.key_perms[new] and immich.linked("alice1")["key_permissions"] == immich.KEY_PERMISSIONS
+    assert len(client.get("/api/immich/discover", headers=alice).json()["people"]) == 1
+    # Deleting still works with the new key
+    assert delete(client, "Immich/2026/07/IMG_0101.HEIC").status_code == 200
+
+
+def test_with_machine_learning_off_search_and_faces_say_so(client, home, alice):
+    set_up(home, search=False)
+    activate(client)
+    _faces(home)
+    info = client.get("/api/immich/discover", headers=alice).json()
+    assert info["active"] and not info["search"] and not info["faces"] and info["people"] == []
+    r = client.get("/api/immich/search", params={"q": "spiaggia"}, headers=alice)
+    assert r.status_code == 409 and r.json()["detail"] == immich.SEARCH_OFF
+    # A file name still finds its file
+    assert client.get("/api/immich/search", params={"q": "IMG_0103"}, headers=alice).json()["total"] == 1
+
+
+def test_nobody_sees_another_persons_people_or_gets_them_without_immich(client, home, alice, bob):
+    set_up(home)
+    activate(client)
+    _faces(home)
+    assert client.get("/api/immich/discover", headers=bob).json() == {"active": False}
+    person = "aaaaaaaa-0000-0000-0000-000000000001"
+    assert client.get(f"/api/immich/people/{person}/thumb", headers=bob).status_code == 409  # no Immich: no key
+    activate(client, "bob1")
+    assert client.get(f"/api/immich/people/{person}/thumb", headers=bob).status_code == 404
+    assert client.post(f"/api/immich/people/{person}", data={"name": "x"}, headers=bob).status_code == 404
+    assert client.get(f"/api/immich/people/{person}/photos", headers=bob).json()["items"] == []
+    assert client.get("/api/immich/people/../thumb", headers=alice).status_code in (400, 404)
+    assert client.get("/api/immich/people/not-an-id/photos", headers=alice).status_code == 400
+    # The administrator's key never reads anybody's people or photos: the fake Immich answers
+    # those only to a user's own key (401 otherwise), and every call above went through.
+    assert not set(home.keys) & set(home.user_keys)
+
+
+def test_photos_in_immichs_trash_never_come_back_in_results(client, home, alice):
+    set_up(home)
+    activate(client)
+    mum1, mum2, beach = _faces(home)
+    assert delete(client, "Immich/2026/08/IMG_0102.HEIC").status_code == 200
+    media.forget("alice1")
+    person = "aaaaaaaa-0000-0000-0000-000000000001"
+    paths = [i["path"] for i in client.get(f"/api/immich/people/{person}/photos", headers=alice).json()["items"]]
+    assert paths == ["Immich/2026/07/IMG_0101.HEIC"]
+    found = client.get("/api/immich/search", params={"q": "spiaggia"}, headers=alice).json()
+    assert [i["path"] for i in found["items"]] == ["Immich/2026/08/IMG_0103.HEIC"]
