@@ -380,6 +380,8 @@ async function renderGallery() {
   add(first.items);
   // Search and the people Immich found, above the photos (own space, all photos).
   if (state.view === "photos" && state.space === "personal" && state.kind === "all") discoverBar(seq);
+  // Memories: this day in the years before (own space and Family, all photos).
+  if (state.view === "photos" && state.kind === "all") memoriesRow(seq);
 
   let loading = false;
   const more = async () => {
@@ -643,6 +645,7 @@ async function renderFound() {
     setHeader(t("people"), t("findSearching"));
     return renderPeople(seq);
   }
+  if (find.type === "memory") return renderMemory(find, seq);
   const title = find.type === "search" ? `“${find.q}”` : find.name || t("personUnnamed");
   setHeader(title, t("findSearching"));
   if (find.type === "person") {
@@ -713,6 +716,128 @@ async function renderFound() {
   section.append(tiles);
   $("gallery").append(section);
   paintPicking();
+}
+
+// --- Memories ----------------------------------------------------------------------------
+
+const memoryTitle = (m) => m.kind === "day" ? t("memoryYearsAgo", { n: m.years_ago })
+  : monthFmt.format(new Date(m.cover.taken * 1000)).replace(/^./, (c) => c.toUpperCase());
+const memorySub = (m) => m.kind === "day" ? dayFmt.format(new Date(m.date * 1000)) : t("memoryYearsAgo", { n: m.years_ago });
+
+async function memoriesRow(seq) {
+  let found;
+  try { ({ memories: found } = await api(`api/memories?${qs({ space: state.space })}`)); } catch { return; }
+  if (stale(seq) || !found.length) return;
+  const row = el("section", "memories");
+  row.append(el("h3", "memories-title", t(found[0].kind === "day" ? "memoriesToday" : "memoriesMonth")));
+  const strip = el("div", "memory-strip");
+  for (const m of found) {
+    const card = el("button", "memory-card");
+    const img = el("img");
+    img.alt = "";
+    img.loading = "lazy";
+    img.src = thumbUrl(m.cover.path, m.cover.v, "l", state.space);
+    const text = el("div", "memory-text");
+    text.append(el("strong", "", memoryTitle(m)), el("span", "", memorySub(m)));
+    card.append(img, text);
+    card.onclick = () => { state.find = { type: "memory", id: m.id, name: memoryTitle(m) }; render(); };
+    strip.append(card);
+  }
+  row.append(strip);
+  $("gallery").prepend(row);
+}
+
+async function renderMemory(find, seq) {
+  setHeader(find.name, t("findSearching"));
+  let found;
+  try { ({ memories: found } = await api(`api/memories?${qs({ space: state.space })}`)); }
+  catch (err) { return stale(seq) || showEmpty(t("findError"), err.message); }
+  if (stale(seq)) return;
+  const m = found.find((x) => x.id === find.id);
+  if (!m) { state.find = null; return render(); }
+  setHeader(memoryTitle(m), [memorySub(m), t("photoCount", { n: m.images })].join(" · "));
+  const chips = $("chips");
+  const film = el("button", "chip film-chip");
+  const tvChip = el("button", "chip");
+  tvChip.append(iconEl("tv"), el("span", "", t("memoryOnTv")));
+  tvChip.onclick = async () => {
+    const player = await chooseTv();
+    if (!player) return;
+    try {
+      const done = await post("api/memories/tv", { entity_id: player.id, space: state.space, id: m.id });
+      tvPlaying = player;
+      $("tv-bar-text").textContent = t(done.film ? "tvPlaying" : "tvSlideshow", { name: memoryTitle(m), tv: player.name });
+      $("tv-bar").hidden = false;
+    } catch (err) { alert(err.message); }
+  };
+  const save = el("button", "chip");
+  save.append(iconEl("download"), el("span", "", t("memorySave")));
+  save.hidden = true;
+  save.onclick = async () => {
+    try {
+      const kept = await post("api/memories/film/save", { space: state.space, id: m.id, name: `${memoryTitle(m)} - ${memorySub(m)}`, folder: t("memoriesFolder") });
+      snack(t("memorySaved", { name: kept.name }));
+    } catch (err) { alert(err.message); }
+  };
+  chips.append(film, tvChip, save);
+  let timer;
+  const showFilm = (st) => {
+    film.replaceChildren();
+    film.disabled = st.state === "making";
+    save.hidden = st.state !== "ready";
+    if (st.state === "ready") {
+      film.append(iconEl("play"), el("span", "", t("memoryWatch")));
+      film.onclick = () => playFilm(m);
+    } else if (st.state === "making") {
+      film.append(iconEl("play"), el("span", "", t("memoryMaking", { n: st.percent || 0 })));
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        if (stale(seq)) return;
+        try { showFilm(await api(`api/memories/film?${qs({ space: state.space, id: m.id })}`)); } catch { /* next time */ }
+      }, 3000);
+    } else {
+      film.append(iconEl("play"), el("span", "", t(st.state === "failed" ? "memoryRetry" : "memoryMake")));
+      film.hidden = st.can === false && st.state !== "failed";
+      film.onclick = async () => {
+        try {
+          showFilm(await post("api/memories/film", { space: state.space, id: m.id, title: memoryTitle(m), subtitle: memorySub(m) }));
+        } catch (err) { alert(err.message); }
+      };
+    }
+  };
+  try { showFilm(await api(`api/memories/film?${qs({ space: state.space, id: m.id })}`)); } catch { film.hidden = true; }
+  $("tv-btn").hidden = true;
+  $("select-btn").hidden = false;
+  state.items = [];
+  picking.load = async () => m.items.map((i) => ({ path: i.path, size: i.size, fav: i.fav, day: new Date(i.taken * 1000).toISOString().slice(0, 10) }));
+  const tiles = el("div", "tiles");
+  for (const item of m.items) {
+    state.items.push(item);
+    tiles.append(tile(item, state.items.length - 1));
+  }
+  const section = el("section", "month found");
+  section.append(tiles);
+  $("gallery").append(section);
+  paintPicking();
+}
+
+// The film, full screen, with its music.
+function playFilm(m) {
+  const layer = el("div", "film-layer");
+  const video = el("video");
+  video.src = `api/memories/film/file?${qs({ space: state.space, id: m.id })}`;
+  video.controls = true;
+  video.autoplay = true;
+  video.playsInline = true;
+  const close = el("button", "icon-btn film-close");
+  close.append(iconEl("close"));
+  const done = () => { video.pause(); layer.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") done(); };
+  close.onclick = done;
+  video.onended = () => setTimeout(done, 800);
+  document.addEventListener("keydown", onKey);
+  layer.append(video, close);
+  document.body.append(layer);
 }
 
 function tile(item, index) {

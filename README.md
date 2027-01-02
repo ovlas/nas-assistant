@@ -22,6 +22,7 @@ plus a folder shared with the whole family, on a dedicated disk of your choice.
 - 📺 Watch on the TV: photos, videos and slideshows on any TV Home Assistant knows (Cast, Samsung, LG, Apple TV…)
 - 🗂️ Other files on the disk: browse what was already on a disk (read only) and copy it into My space or Family
 - 💽 Disks page: give a new disk a role (nightly backup, or extra storage joined to the NAS) and change it any time; initialize it only if you decide; no need to turn off protection mode
+- ✨ Memories: "On this day" in the years before, and a little film of them with slow zooms, crossfades and music, for the phone or the TV
 - 🔗 Share a link: photos, an album or a folder for someone without Home Assistant, in any browser, with an end date and an optional password
 - 🚚 Outgrown the disk? **Move the NAS here** copies everything, Immich's photos included, to a bigger disk while the NAS keeps working, checks every file and switches over; the old disk stays untouched until you choose to erase it
 - 🛡️ Add a second disk and nightly backups unlock: incremental copies with 30 days of previous versions

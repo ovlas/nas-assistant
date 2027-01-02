@@ -21,6 +21,7 @@ from urllib.parse import urlencode, quote
 
 from . import move as nas_move
 from . import links as share_links
+from . import memories
 from . import alerts, albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, shares, storage, tv, webdav
 from .auth import User, admin_user, avatar, current_user
 from .kinds import media_kind
@@ -693,6 +694,61 @@ async def tv_play(request: Request, user: User = Depends(current_user)):
     files = [_source(user, i["space"], i["path"]) for i in items[:2000]]
     await tv.play(entity_id, LAN_IP_URL, [f for f in files if f.is_file()])
     return {"ok": True, "slideshow": len(files) > 1}
+
+
+# --- Memories: this day in the years before, and a little film of it ------------------------
+
+@app.get("/api/memories")
+async def list_memories(space: str = "personal", user: User = Depends(current_user)):
+    found = await run_in_threadpool(memories.find, user, space)
+    return {"memories": found}
+
+
+@app.get("/api/memories/film")
+async def memory_film(space: str, id: str, user: User = Depends(current_user)):
+    memory = await run_in_threadpool(memories.get, user, space, id)
+    return memories.status(user, space, memory)
+
+
+@app.post("/api/memories/film")
+async def make_memory_film(request: Request, user: User = Depends(current_user)):
+    """Make the film of a memory, in the background (title and date as the page writes them)."""
+    space, memory_id, title, subtitle = await _fields(request, "space", "id", "title", "subtitle")
+    memory = await run_in_threadpool(memories.get, user, space, memory_id)
+    return memories.start(user, space, memory, title, subtitle)
+
+
+@app.api_route("/api/memories/film/file", methods=["GET", "HEAD"])
+async def memory_film_file(space: str, id: str, user: User = Depends(current_user)):
+    memory = await run_in_threadpool(memories.get, user, space, id)
+    film = memories.film_path(user, space, memory)
+    if not film.exists():
+        raise HTTPException(404, "The film isn't made yet")
+    return file_response(film, inline=True)
+
+
+@app.post("/api/memories/film/save")
+async def save_memory_film(request: Request, user: User = Depends(current_user)):
+    """Keep the film in your space (Memories folder), to share, download or find again."""
+    space, memory_id, name = await _fields(request, "space", "id", "name")
+    folder = (await request.form()).get("folder") or "Memories"
+    memory = await run_in_threadpool(memories.get, user, space, memory_id)
+    return await run_in_threadpool(memories.save, user, space, memory, name, str(folder))
+
+
+@app.post("/api/memories/tv")
+async def memory_on_tv(request: Request, user: User = Depends(current_user)):
+    """A memory on the TV: its film if it is made, else its photos as a slideshow."""
+    entity_id, space, memory_id = await _fields(request, "entity_id", "space", "id")
+    if not entity_id.startswith("media_player."):
+        raise HTTPException(422, "Required fields: entity_id, items")
+    if not LAN_IP_URL:
+        raise HTTPException(503, "Home network address unknown: restart NAS Assistant")
+    memory = await run_in_threadpool(memories.get, user, space, memory_id)
+    film = memories.film_path(user, space, memory)
+    files = [film] if film.exists() else [_source(user, space, i["path"]) for i in memory["items"]]
+    await tv.play(entity_id, LAN_IP_URL, [f for f in files if f.is_file()])
+    return {"ok": True, "film": film.exists()}
 
 
 @app.post("/api/tv/stop")

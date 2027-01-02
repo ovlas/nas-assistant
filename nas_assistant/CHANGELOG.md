@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.45
+## 1.2.46
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- **Memories**: on top of Photos, "On this day" shows the photos of this day in the years before, one card per year (or this month, years ago). A memory can become a little **film**, like the iPhone's: slow zooms, soft crossfades, upright photos on a blurred copy of themselves, the title on the first photo and calm piano music made for NAS Assistant. It is made in the background and kept; watch it full screen, put it **on the TV**, or **keep** it in your space (Memories folder) to share it
 - The sidebar icon is now a NAS (mdi:nas): a house alone didn't say it was the NAS
 - **Previous versions** of a file, like Time Machine: in a file's ⋯ menu, how it was each time the nightly backup replaced it. Restore puts one back (the file of now goes to Recently deleted), Copy puts it next to it, or Download. Needs a backup disk; without one the dialog says how
 - Faces and search for everyone: someone who doesn't have Immich yet sees, in Photos, "Faces and search" with **Turn on** (to Phone backup), instead of nothing

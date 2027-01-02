@@ -110,6 +110,21 @@ failed. *Other files on the disk* are read only, so there you can only download.
 Whatever comes back from *Recently deleted*, with **Undo** or later, is again in the collections and favorites it
 was in, unless that collection has been deleted in the meantime.
 
+## Memories
+
+On top of **Photos** (your space and Family), **On this day** shows the photos taken around today's date in the
+years before, one card per year ("2 years ago · 2 January 2025"); when there are none around today, the same month
+in earlier years. A card opens the memory's photos, with:
+
+- **Make the film**: a little film of the memory, like the iPhone's: the photos one after the other with slow zooms
+  and soft crossfades, upright photos on a blurred copy of themselves, the title on the first one, and calm piano
+  music (made for NAS Assistant, free to use). It is made in the background (a few minutes on a small server, the
+  page shows how far it is) and kept, so the next time it is there at once; a new photo in the memory makes a new
+  film. **Watch the film** plays it full screen.
+- **On the TV**: the film if it is made, otherwise the photos as a slideshow.
+- **Keep the film**: copies it into your space (a **Memories** folder, in your language), where it is a video like
+  any other: share it with a link, download it, put it in an album.
+
 ## Share a link
 
 For someone without Home Assistant (grandparents, a friend, a relative abroad): **Share a link** makes a secret
