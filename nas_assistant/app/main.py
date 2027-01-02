@@ -21,7 +21,7 @@ from urllib.parse import urlencode, quote
 
 from . import move as nas_move
 from . import links as share_links
-from . import immich_photos, memories, tailscale
+from . import immich_photos, memories, music, tailscale
 from . import alerts, albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, shares, storage, tv, webdav
 from .auth import User, admin_user, avatar, current_user
 from .kinds import media_kind
@@ -716,8 +716,24 @@ async def memory_film(space: str, id: str, user: User = Depends(current_user)):
 async def make_memory_film(request: Request, user: User = Depends(current_user)):
     """Make the film of a memory, in the background (title and date as the page writes them)."""
     space, memory_id, title, subtitle = await _fields(request, "space", "id", "title", "subtitle")
+    form = await request.form()
+    style, music_choice = str(form.get("style") or "classic"), str(form.get("music") or "")
     memory = await run_in_threadpool(memories.get, user, space, memory_id)
-    return memories.start(user, space, memory, title, subtitle)
+    return await run_in_threadpool(memories.start, user, space, memory, title, subtitle, style, music_choice)
+
+
+@app.get("/api/music")
+async def music_list(user: User = Depends(current_user)):
+    """Music for the films: NAS Assistant's own tracks, and the songs in your space and Family."""
+    return await run_in_threadpool(music.listing, user)
+
+
+@app.get("/api/music/preview/{track_id}")
+async def music_preview(track_id: str, user: User = Depends(current_user)):
+    track = music.builtin(track_id)
+    if not track:
+        raise HTTPException(404, "Music not found")
+    return file_response(track["path"], inline=True)
 
 
 @app.api_route("/api/memories/film/file", methods=["GET", "HEAD"])

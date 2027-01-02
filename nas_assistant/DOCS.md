@@ -116,11 +116,19 @@ On top of **Photos** (your space and Family), **On this day** shows the photos t
 years before, one card per year ("2 years ago · 2 January 2025"); when there are none around today, the same month
 in earlier years. A card opens the memory's photos, with:
 
-- **Make the film**: a little film of the memory, like the iPhone's: the photos one after the other with slow zooms
-  and soft crossfades, upright photos on a blurred copy of themselves, the title on the first one, and calm piano
-  music (made for NAS Assistant, free to use). It is made in the background (a few minutes on a small server, the
-  page shows how far it is) and kept, so the next time it is there at once; a new photo in the memory makes a new
-  film. **Watch the film** plays it full screen.
+- **Make the film**: a little film of the memory, like the iPhone's or a reel. It asks two things:
+  - the style: **On the beat** cuts from photo to photo in time with the music (NAS Assistant finds the song's beat),
+    with a little push on every photo, and puts in the memory's videos too (a few seconds from their middle);
+    **Classic** shows the photos only, with slow zooms and soft crossfades. Both put upright photos and videos on a
+    blurred copy of themselves and the title on the first photo;
+  - the music: four tracks made for NAS Assistant and free to use anywhere (Calm, Cheerful, Moving, Summer; ▶ plays a
+    bit of each), or a song of your own from your space or Family (MP3, M4A, WAV, FLAC, OGG…). A song of your own is
+    fine for watching at home; for a film you share with a link a NAS Assistant track is better, since sharing
+    someone else's song is up to whoever shares it. NAS Assistant says so and leaves the choice to you.
+
+  The film is made in the background (a few minutes on a small server, the page shows how far it is) and kept, so
+  the next time it is there at once; a new photo in the memory makes a new film. **Watch the film** plays it full
+  screen, **Change style or music** makes it again another way.
 - **On the TV**: the film if it is made, otherwise the photos as a slideshow.
 - **Keep the film**: copies it into your space (a **Memories** folder, in your language), where it is a video like
   any other: share it with a link, download it, put it in an album.

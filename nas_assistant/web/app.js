@@ -836,18 +836,34 @@ async function renderMemory(find, seq) {
   const save = el("button", "chip");
   save.append(iconEl("download"), el("span", "", t("memorySave")));
   save.hidden = true;
+  let ownMusic = false, lastFilm = null;
   save.onclick = async () => {
     try {
       const kept = await post("api/memories/film/save", { space: state.space, id: m.id, name: `${memoryTitle(m)} - ${memorySub(m)}`, folder: t("memoriesFolder") });
-      snack(t("memorySaved", { name: kept.name }));
+      if (ownMusic) glassDialog({ message: t("memoryOwnMusicNote"), title: t("memorySaved", { name: kept.name }), tone: "info" });
+      else snack(t("memorySaved", { name: kept.name }));
     } catch (err) { showAlert(err.message); }
   };
-  chips.append(film, tvChip, save);
+  const redo = el("button", "chip");
+  redo.append(iconEl("rename"), el("span", "", t("memoryRedo")));
+  redo.hidden = true;
+  const startFilm = async () => {
+    const picked = await filmChoices(m, lastFilm);
+    if (!picked) return;
+    try {
+      showFilm(await post("api/memories/film", { space: state.space, id: m.id, title: memoryTitle(m), subtitle: memorySub(m), ...picked }));
+    } catch (err) { showAlert(tError(err.message)); }
+  };
+  redo.onclick = startFilm;
+  chips.append(film, tvChip, save, redo);
   let timer;
   const showFilm = (st) => {
     film.replaceChildren();
     film.disabled = st.state === "making";
     save.hidden = st.state !== "ready";
+    redo.hidden = st.state !== "ready";
+    ownMusic = !!st.own_music;
+    lastFilm = st;
     if (st.state === "ready") {
       film.append(iconEl("play"), el("span", "", t("memoryWatch")));
       film.onclick = () => playFilm(m);
@@ -861,11 +877,7 @@ async function renderMemory(find, seq) {
     } else {
       film.append(iconEl("play"), el("span", "", t(st.state === "failed" ? "memoryRetry" : "memoryMake")));
       film.hidden = st.can === false && st.state !== "failed";
-      film.onclick = async () => {
-        try {
-          showFilm(await post("api/memories/film", { space: state.space, id: m.id, title: memoryTitle(m), subtitle: memorySub(m) }));
-        } catch (err) { showAlert(err.message); }
-      };
+      film.onclick = startFilm;
     }
   };
   try { showFilm(await api(`api/memories/film?${qs({ space: state.space, id: m.id })}`)); } catch { film.hidden = true; }
@@ -882,6 +894,80 @@ async function renderMemory(find, seq) {
   section.append(tiles);
   $("gallery").append(section);
   paintPicking();
+}
+
+// How the film is made: the style (slow, or cut on the beat) and the music (NAS Assistant's own
+// tracks, free to use anywhere, or a song of your own, for films watched at home).
+async function filmChoices(m, st) {
+  let list;
+  try { list = await api("api/music"); } catch (err) { showAlert(err.message); return null; }
+  return new Promise((resolve) => {
+    const dialog = el("dialog", "film-dialog");
+    // A new film starts on the beat; changing one starts from what it was made with.
+    const made = st && st.state !== "none";
+    let style = made ? st.style : "rhythm", music = made ? st.music : "builtin:allegra", result = null;
+    const styles = el("div", "film-styles");
+    const styleCard = (id, icon, title, text) => {
+      const b = el("button", "film-style");
+      b.append(iconEl(icon), el("strong", "", title), el("span", "", text));
+      b.onclick = () => {
+        style = id;
+        if (id === "classic" && music === "builtin:allegra") pick("builtin:calma");
+        if (id === "rhythm" && music === "builtin:calma") pick("builtin:allegra");
+        paint();
+      };
+      b.dataset.style = id;
+      return b;
+    };
+    styles.append(styleCard("rhythm", "play", t("filmRhythm"), t("filmRhythmText")),
+      styleCard("classic", "photos", t("filmClassic"), t("filmClassicText")));
+    const tracks = el("div", "film-tracks");
+    const player = new Audio();
+    const rows = [];
+    const row = (id, label, sub, preview) => {
+      const r = el("div", "film-track");
+      const b = el("button", "film-track-pick");
+      b.append(el("strong", "", label), el("span", "", sub));
+      b.onclick = () => pick(id);
+      r.append(b);
+      if (preview) {
+        const play = el("button", "icon-btn");
+        play.append(iconEl("play"));
+        play.onclick = () => {
+          if (!player.paused && player.dataset.id === id) { player.pause(); return; }
+          player.src = preview; player.dataset.id = id; player.play().catch(() => {});
+        };
+        r.append(play);
+      }
+      r.dataset.id = id;
+      rows.push(r);
+      return r;
+    };
+    for (const tr of list.builtin) tracks.append(row(`builtin:${tr.id}`, t(`music_${tr.id}`), t("musicFree"), `api/music/preview/${tr.id}`));
+    const mine = el("div", "film-tracks");
+    for (const song of list.mine.slice(0, 60)) mine.append(row(`mine:${song.space}:${song.path}`, song.name, t(song.space === "family" ? "family" : "mySpace")));
+    const pick = (id) => { music = id; paint(); };
+    const note = el("p", "card-sub wrap film-note");
+    const paint = () => {
+      for (const b of styles.children) b.classList.toggle("on", b.dataset.style === style);
+      for (const r of rows) r.classList.toggle("on", r.dataset.id === music);
+      note.textContent = music.startsWith("mine:") ? t("memoryOwnMusicNote") : "";
+      note.hidden = !music.startsWith("mine:");
+    };
+    const actions = el("div", "dialog-actions");
+    const cancel = el("button", "btn", t("cancel"));
+    cancel.onclick = () => dialog.close();
+    const ok = el("button", "btn primary", t("memoryMake"));
+    ok.onclick = () => { result = { style, music }; dialog.close(); };
+    actions.append(cancel, ok);
+    dialog.append(el("h2", "", t("filmTitle")), styles, el("h3", "film-sub", t("filmMusic")), tracks);
+    if (list.mine.length) dialog.append(el("h3", "film-sub", t("filmYourSongs")), mine);
+    dialog.append(note, actions);
+    dialog.addEventListener("close", () => { player.pause(); dialog.remove(); resolve(result); });
+    document.body.append(dialog);
+    paint();
+    dialog.showModal();
+  });
 }
 
 // The film, full screen, with its music.

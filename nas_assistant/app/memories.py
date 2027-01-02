@@ -8,7 +8,9 @@ The film is made once (in the background, a minute or two) and kept with the thu
 """
 
 import hashlib
+import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -36,7 +38,7 @@ W, H, FPS = 1920, 1080, 25
 SECONDS = 3.6            # each photo
 FADE = 0.9               # crossfade between two photos
 BIG = (2880, 1620)       # photos are prepared bigger than the film, so the zoom stays smooth
-MUSIC = Path(__file__).parent / "assets" / "memories.m4a"
+MUSIC = Path(__file__).parent / "assets" / "calma.m4a"
 FONTS = ["/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
          "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"]
 
@@ -109,72 +111,204 @@ def _film_dir(user: User) -> Path:
     return path
 
 
-def _key(user: User, space: str, memory: dict) -> str:
-    """The same photos make the same film: a new photo in the memory makes a new one."""
-    text = f"{space}|" + "|".join(f"{i['path']}:{i['v']}" for i in memory["items"])
+STYLES = ("classic", "rhythm")
+MUSIC_DEFAULT = {"classic": "builtin:calma", "rhythm": "builtin:allegra"}
+RHYTHM_ITEMS = 32        # at most, in a film cut on the beat
+VIDEO_BEATS = 2          # a video clip lasts twice a photo
+RHYTHM_MIN = 12.0        # seconds: a film on the beat is never shorter (title card aside)
+
+
+def _choices_file(user: User) -> Path:
+    return _film_dir(user) / "choices.json"
+
+
+def _choices(user: User) -> dict:
+    try:
+        return json.loads(_choices_file(user).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def choice(user: User, space: str, memory: dict) -> dict:
+    """The film's style and music last chosen for this memory (the classic one at first)."""
+    return _choices(user).get(f"{space}-{memory['id']}") or {"style": "classic", "music": MUSIC_DEFAULT["classic"]}
+
+
+def _key(user: User, space: str, memory: dict, style: str, music_choice: str) -> str:
+    """The same photos, style and music make the same film: anything new makes a new one."""
+    text = f"{space}|{style}|{music_choice}|" + "|".join(f"{i['path']}:{i['v']}" for i in memory["items"])
     h = hashlib.sha256(text.encode()).hexdigest()[:12]
     return f"{space}-{memory['id']}-{h}"
 
 
-def film_path(user: User, space: str, memory: dict) -> Path:
-    return _film_dir(user) / f"{_key(user, space, memory)}.mp4"
+def film_path(user: User, space: str, memory: dict, style: str = "", music_choice: str = "") -> Path:
+    if not style:
+        chosen = choice(user, space, memory)
+        style, music_choice = chosen["style"], chosen["music"]
+    return _film_dir(user) / f"{_key(user, space, memory, style, music_choice)}.mp4"
 
 
 def status(user: User, space: str, memory: dict) -> dict:
+    chosen = choice(user, space, memory)
     out = film_path(user, space, memory)
+    base = {"style": chosen["style"], "music": chosen["music"], "own_music": chosen["music"].startswith("mine:")}
     if out.exists():
-        return {"state": "ready", "percent": 100, "size": out.stat().st_size}
+        return {**base, "state": "ready", "percent": 100, "size": out.stat().st_size}
     job = _jobs.get(f"{user.id}/{out.name}")
     if job:
-        return dict(job)
-    return {"state": "none", "percent": 0, "can": memory["images"] >= MIN_PHOTOS}
+        return {**base, **job}
+    return {**base, "state": "none", "percent": 0, "can": memory["images"] >= MIN_PHOTOS}
 
 
-def start(user: User, space: str, memory: dict, title: str, subtitle: str) -> dict:
+def start(user: User, space: str, memory: dict, title: str, subtitle: str, style: str = "classic",
+          music_choice: str = "") -> dict:
+    from . import music, storage
+    if style not in STYLES:
+        raise HTTPException(400, "Unknown style")
     if memory["images"] < MIN_PHOTOS:
         raise HTTPException(400, "A film needs at least 3 photos")
-    out = film_path(user, space, memory)
+    music_choice = music_choice or MUSIC_DEFAULT[style]
+    track = music.resolve(user, music_choice)  # refuses a song that isn't yours, or isn't a song
+    choices = _choices(user)
+    choices[f"{space}-{memory['id']}"] = {"style": style, "music": music_choice}
+    _choices_file(user).write_text(json.dumps(choices))
+    out = film_path(user, space, memory, style, music_choice)
     job_key = f"{user.id}/{out.name}"
     if out.exists() or (_jobs.get(job_key) or {}).get("state") == "making":
         return status(user, space, memory)
-    from . import storage
-    photos = [storage.resolve(user, space, i["path"]) for i in _spread([i for i in memory["items"] if i["kind"] == "image"], FILM_PHOTOS)]
+    if style == "classic":
+        chosen = _spread([i for i in memory["items"] if i["kind"] == "image"], FILM_PHOTOS)
+    else:
+        chosen = _spread(memory["items"], RHYTHM_ITEMS)
+    items = [(storage.resolve(user, space, i["path"]), i["kind"]) for i in chosen]
     _jobs[job_key] = {"state": "making", "percent": 0}
-    threading.Thread(target=_make, args=(job_key, photos, out, title[:60], subtitle[:80]), daemon=True).start()
+    threading.Thread(target=_make, args=(job_key, items, out, title[:60], subtitle[:80], style, track),
+                     daemon=True).start()
     return status(user, space, memory)
 
 
-def _make(job_key: str, photos: List[Path], out: Path, title: str, subtitle: str) -> None:
+def _make(job_key: str, items: List[tuple], out: Path, title: str, subtitle: str, style: str = "classic",
+          track: Optional[dict] = None) -> None:
     job = _jobs[job_key]
+    track = track or {"path": MUSIC, "bpm": 72, "first": 0.0}
     with _lock:
         work = Path(tempfile.mkdtemp(prefix="memory-", dir=str(out.parent)))
         try:
-            frames = []
-            for n, src in enumerate(photos):
-                frame = work / f"p{n:03d}.jpg"
-                try:
-                    _prepare(src, frame, title if n == 0 else "", subtitle if n == 0 else "")
-                    frames.append(frame)
-                except (OSError, SyntaxError, ValueError) as err:
-                    log.info("Memory film: skipping %s: %s", src.name, err)
-                job["percent"] = int(15 * (n + 1) / len(photos))
-            if len(frames) < MIN_PHOTOS:
-                raise RuntimeError("Not enough readable photos")
-            clips = []
-            for n, frame in enumerate(frames):
-                clip = work / f"c{n:03d}.mp4"
-                nxt = frames[n + 1] if n + 1 < len(frames) else None
-                _clip(frame, nxt, n, len(frames), clip)
-                clips.append(clip)
-                job["percent"] = 15 + int(80 * (n + 1) / len(frames))
-            _join(clips, work, out)
+            if style == "rhythm":
+                clips = _rhythm(job, items, work, title, subtitle, track)
+                _join(clips, work, out, track["path"], length=None)
+            else:
+                frames = []
+                photos = [src for src, kind in items if kind == "image"]
+                for n, src in enumerate(photos):
+                    frame = work / f"p{n:03d}.jpg"
+                    try:
+                        _prepare(src, frame, title if n == 0 else "", subtitle if n == 0 else "")
+                        frames.append(frame)
+                    except (OSError, SyntaxError, ValueError) as err:
+                        log.info("Memory film: skipping %s: %s", src.name, err)
+                    job["percent"] = int(15 * (n + 1) / len(photos))
+                if len(frames) < MIN_PHOTOS:
+                    raise RuntimeError("Not enough readable photos")
+                clips = []
+                for n, frame in enumerate(frames):
+                    clip = work / f"c{n:03d}.mp4"
+                    nxt = frames[n + 1] if n + 1 < len(frames) else None
+                    _clip(frame, nxt, n, len(frames), clip)
+                    clips.append(clip)
+                    job["percent"] = 15 + int(80 * (n + 1) / len(frames))
+                _join(clips, work, out, track["path"], length=SECONDS * len(clips) + FADE)
             job.update(state="ready", percent=100)
-            log.info("Memory film made: %s (%d photos)", out.name, len(frames))
+            log.info("Memory film made: %s (%s, %d items)", out.name, style, len(items))
         except Exception as err:  # noqa: BLE001 - the page says it didn't work, and it can be tried again
             log.warning("Memory film not made: %s", err)
             job.update(state="failed", error=str(err)[:200])
         finally:
             shutil.rmtree(work, ignore_errors=True)
+
+
+# --- Cut on the beat ---------------------------------------------------------------------------
+#
+# Like the reels of Instagram or TikTok: the title on the first photo until the fourth beat, then
+# one picture every beat or two (a second, more or less) with a quick push in, videos a little
+# longer (their middle, with the music over them), every cut exactly on a beat of the music.
+
+def _rhythm(job: dict, items: List[tuple], work: Path, title: str, subtitle: str, track: dict) -> List[Path]:
+    beat = 60.0 / max(40.0, float(track["bpm"]))
+    photos = [src for src, kind in items if kind == "image"]
+    if not photos:
+        raise RuntimeError("Not enough readable photos")
+    # Beats per photo: about a second each; a short memory holds each photo longer (up to about
+    # 2.5 s), so that the film lasts at least RHYTHM_MIN seconds.
+    weight = sum(VIDEO_BEATS if kind == "video" else 1 for _, kind in items)
+    unit = max(1, round(1.1 / beat))
+    unit = max(unit, min(max(1, round(2.5 / beat)), math.ceil(RHYTHM_MIN / (weight * beat))))
+    first = float(track.get("first") or 0.0)
+    # The title card: the first photo, until the fourth beat after the song's first.
+    bounds = [0.0, first + 4 * beat]
+    plan = [("title", photos[0])]
+    for src, kind in items:
+        plan.append((kind, src))
+        bounds.append(bounds[-1] + unit * beat * (VIDEO_BEATS if kind == "video" else 1))
+    clips = []
+    for n, (kind, src) in enumerate(plan):
+        frames = int(round(bounds[n + 1] * FPS)) - int(round(bounds[n] * FPS))
+        clip = work / f"r{n:03d}.mp4"
+        last = n == len(plan) - 1
+        try:
+            if kind == "video":
+                _video_clip(src, frames, clip, last)
+            else:
+                frame = work / f"r{n:03d}.jpg"
+                _prepare(src, frame, title if kind == "title" else "", subtitle if kind == "title" else "")
+                _punch(frame, frames, n, clip, last, slow=kind == "title")
+        except Exception as err:  # noqa: BLE001 - an unreadable picture: a short black beat instead
+            log.info("Memory film: %s left out: %s", src.name, err)
+            _black(frames, clip)
+        clips.append(clip)
+        job["percent"] = int(95 * (n + 1) / len(plan))
+    return clips
+
+
+def _encode(inputs: List[str], graph: str, frames: int, out: Path) -> None:
+    cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", *inputs, "-filter_complex", graph, "-map", "[v]",
+           "-frames:v", str(frames), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", str(FPS),
+           "-pix_fmt", "yuv420p", str(out)]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg: {result.stderr.strip()[-300:]}")
+
+
+def _punch(frame: Path, frames: int, index: int, out: Path, last: bool, slow: bool = False) -> None:
+    """A photo for a beat or two: a quick push in (slower on the title)."""
+    amount = 0.05 if slow else 0.08
+    t = f"(on/{max(1, frames)})"
+    x = "(iw-iw/zoom)/2" if index % 3 == 0 else ("(iw-iw/zoom)*0.35" if index % 3 == 1 else "(iw-iw/zoom)*0.65")
+    graph = (f"[0:v]scale={BIG[0]}:{BIG[1]},zoompan=z='1+{amount}*{t}':x='{x}':y='(ih-ih/zoom)/2':d=1:s={W}x{H}:fps={FPS},"
+             f"format=yuv420p" + (f",fade=t=out:st={max(0.0, frames / FPS - 0.8):.2f}:d=0.8" if last else "")
+             + ("" if index else ",fade=t=in:st=0:d=0.5") + "[v]")
+    _encode(["-loop", "1", "-framerate", str(FPS), "-t", f"{frames / FPS + 0.5:.2f}", "-i", str(frame)], graph, frames, out)
+
+
+def _video_clip(src: Path, frames: int, out: Path, last: bool) -> None:
+    """A video's middle for the clip's length, filling the picture (upright ones on a blurred copy)."""
+    length = frames / FPS
+    try:
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(src)],
+                               capture_output=True, text=True, timeout=30).stdout.strip()
+        duration = float(probe or 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        duration = 0.0
+    start = max(0.0, duration / 2 - length / 2)
+    graph = (f"[0:v]split=2[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=24:2,"
+             f"eq=brightness=-0.06[bg];[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
+             f"[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={FPS},setsar=1,format=yuv420p"
+             + (f",fade=t=out:st={max(0.0, length - 0.8):.2f}:d=0.8" if last else "") + "[v]")
+    _encode(["-ss", f"{start:.2f}", "-t", f"{length + 1:.2f}", "-i", str(src)], graph, frames, out)
+
+
+def _black(frames: int, out: Path) -> None:
+    _encode(["-f", "lavfi", "-i", f"color=c=black:s={W}x{H}:r={FPS}"], "[0:v]format=yuv420p[v]", frames, out)
 
 
 def _font(size: int):
@@ -255,21 +389,31 @@ def _clip(frame: Path, nxt: Optional[Path], index: int, count: int, out: Path) -
         raise RuntimeError(f"ffmpeg: {result.stderr.strip()[-300:]}")
 
 
-def _join(clips: List[Path], work: Path, out: Path) -> None:
-    """The clips one after the other, with the music under them, fading out at the end."""
+def _join(clips: List[Path], work: Path, out: Path, music_path: Optional[Path] = None,
+          length: Optional[float] = None) -> None:
+    """The clips one after the other, with the music under them (again from the start if the film
+    is longer), fading out at the end."""
     listing = work / "clips.txt"
     listing.write_text("".join(f"file '{c.name}'\n" for c in clips))
-    length = SECONDS * len(clips) + FADE
+    if length is None:
+        length = sum(_duration(c) for c in clips)
     partial = work / "film.mp4"
+    music_path = music_path or MUSIC
     cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing)]
-    if MUSIC.exists():
-        cmd += ["-stream_loop", "-1", "-i", str(MUSIC), "-map", "0:v", "-map", "1:a",
-                "-af", f"afade=t=in:d=1.5,afade=t=out:st={max(0.0, length - 3):.2f}:d=3", "-c:a", "aac", "-b:a", "160k"]
+    if music_path and Path(music_path).exists():
+        cmd += ["-stream_loop", "-1", "-i", str(music_path), "-map", "0:v", "-map", "1:a",
+                "-af", f"afade=t=in:d=0.3,afade=t=out:st={max(0.0, length - 2.5):.2f}:d=2.5", "-c:a", "aac", "-b:a", "160k"]
     cmd += ["-c:v", "copy", "-t", f"{length:.2f}", "-movflags", "+faststart", str(partial)]
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=str(work), timeout=600)
     if result.returncode != 0:
         raise RuntimeError(f"ffmpeg: {result.stderr.strip()[-300:]}")
     os.replace(partial, out)
+
+
+def _duration(clip: Path) -> float:
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(clip)],
+                           capture_output=True, text=True, timeout=30).stdout.strip()
+    return float(probe or 0)
 
 
 def save(user: User, space: str, memory: dict, name: str, folder_name: str = "Memories") -> dict:

@@ -96,3 +96,52 @@ def test_the_film_is_made_kept_and_saved(tmp_path, monkeypatch, alice_user, clie
     assert (NAS / "users" / "alice1" / "Ricordi" / "2 anni fa - oggi.mp4").stat().st_size > 1000
     # Someone else can't watch it
     from conftest import NAS as _
+
+
+@needs_ffmpeg
+def test_a_film_on_the_beat_with_a_video_and_a_song_of_your_own(monkeypatch, client, alice):
+    import subprocess
+    folder = NAS / "users" / "alice1" / "Estate 2024"
+    folder.mkdir(parents=True, exist_ok=True)
+    when = datetime(2024, date.today().month, date.today().day, 9)
+    gallery = []
+    for n in range(3):
+        Image.new("RGB", (1200, 900), (60 * n, 120, 200)).save(folder / f"beat{n}.jpg")
+        gallery.append(item(f"Estate 2024/beat{n}.jpg", when.replace(hour=9 + n)))
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=360x640:rate=25",
+                    "-t", "3", "-pix_fmt", "yuv420p", str(folder / "clip.mp4")], check=True)
+    gallery.append(item("Estate 2024/clip.mp4", when.replace(hour=13), "video"))
+    # A song of her own: a click every half second (120 bpm)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    "aevalsrc='if(lt(mod(t,0.5),0.03),sin(2*PI*880*t),0)':s=44100", "-t", "20", str(folder / "song.wav")], check=True)
+    monkeypatch.setattr(media, "gallery", lambda user, space: gallery)
+    monkeypatch.setattr(memories, "BIG", (480, 270))
+    monkeypatch.setattr(memories, "W", 320)
+    monkeypatch.setattr(memories, "H", 180)
+    songs = client.get("/api/music", headers=alice).json()
+    assert [t["id"] for t in songs["builtin"]] == ["calma", "allegra", "emozione", "estate"]
+    assert any(s["path"] == "Estate 2024/song.wav" for s in songs["mine"])
+    mid = client.get("/api/memories", params={"space": "personal"}, headers=alice).json()["memories"][0]["id"]
+    r = client.post("/api/memories/film", data={"space": "personal", "id": mid, "title": "Estate", "subtitle": "2024",
+                                                 "style": "rhythm", "music": "mine:personal:Estate 2024/song.wav"}, headers=alice)
+    assert r.status_code == 200, r.text
+    for _ in range(300):
+        st = client.get("/api/memories/film", params={"space": "personal", "id": mid}, headers=alice).json()
+        if st["state"] != "making":
+            break
+        time.sleep(0.2)
+    assert st["state"] == "ready" and st["style"] == "rhythm" and st["own_music"], st
+    # Someone else's song can't be used
+    r = client.post("/api/memories/film", data={"space": "personal", "id": mid, "title": "x", "subtitle": "y",
+                                                 "style": "rhythm", "music": "mine:personal:../bob1/x.mp3"}, headers=alice)
+    assert r.status_code in (400, 404)
+
+
+def test_the_beat_of_a_song():
+    import subprocess
+    from nas_assistant.app import music
+    wav = Path("/tmp/beat-test.wav")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    "aevalsrc='if(lt(mod(t,0.6),0.03),sin(2*PI*660*t),0)':s=44100", "-t", "30", str(wav)], check=True)
+    bpm, first = music.beat_of(wav)
+    assert 97 <= bpm <= 103  # a click every 0.6 s: 100 bpm
