@@ -137,6 +137,7 @@ def test_a_film_on_the_beat_with_a_video_and_a_song_of_your_own(monkeypatch, cli
     assert r.status_code in (400, 404)
 
 
+@needs_ffmpeg
 def test_the_beat_of_a_song():
     import subprocess
     from nas_assistant.app import music
