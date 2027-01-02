@@ -58,6 +58,7 @@ const ICON_PATHS = {
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
   link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>',
   warn: '<path d="M12 3.5 21.5 20h-19z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r=".7" fill="currentColor"/>',
   eject: '<path d="M12 4.5 4.5 13h15z"/><path d="M5 17.5h14"/>',
   album: '<rect x="3" y="7" width="14" height="13" rx="2.5"/><path d="M7 4h11.5A2.5 2.5 0 0 1 21 6.5V16"/><path d="M3.5 17l4-4 3 3 2-2 4 4"/>',
   dossier: '<path d="M3 8a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 13h8M8 16.5h5"/>',
@@ -177,7 +178,7 @@ async function downloadItem(path, space = state.space) {
   try {
     saveFrom(await fastUrl(path, false, space));
   } catch (err) {
-    alert(err.message);
+    showAlert(err.message);
   }
 }
 
@@ -458,9 +459,9 @@ async function discoverBar(seq) {
     const note = el("div", "people-link");
     const link = el("button", "btn small", t("peopleLinkButton"));
     link.onclick = async () => {
-      if (!confirm(t("peopleLinkConfirm"))) return;
+      if (!await ask(t("peopleLinkConfirm"))) return;
       link.disabled = true;
-      try { await post("api/immich/link", {}); } catch (err) { link.disabled = false; return alert(err.message); }
+      try { await post("api/immich/link", {}); } catch (err) { link.disabled = false; return showAlert(err.message); }
       if (state.immich) state.immich.can_delete = true;
       render();
     };
@@ -503,6 +504,68 @@ async function renderPeople(seq) {
 
 // A question with two answers of its own ("Yes, merge them" / "No, someone else"): true, false,
 // or null if closed without answering.
+// --- Dialogs: glass sheets instead of the browser's grey boxes ----------------------------
+//
+// showAlert(message): a message with OK (doesn't block: the page goes on).
+// ask(message, {ok, cancel, danger}): yes or no, as a promise (true / false).
+// askText(message, value, {ok}): a line of text, or null.
+
+function glassDialog({ message, title = "", tone = "", ok = t("ok"), cancel = null, input = null, danger = false }) {
+  return new Promise((resolve) => {
+    const dialog = el("dialog", `glass-dialog ${tone ? `tone-${tone}` : ""}`);
+    if (tone) {
+      const badge = el("div", "glass-badge");
+      badge.append(iconEl(tone === "error" ? "warn" : tone === "danger" ? "trash" : "info"));
+      dialog.append(badge);
+    }
+    if (title) dialog.append(el("h2", "", title));
+    dialog.append(el("p", "glass-text", message));
+    let field = null;
+    if (input !== null) {
+      field = el("input", "glass-input");
+      field.type = "text";
+      field.value = input;
+      field.autocomplete = "off";
+      dialog.append(field);
+    }
+    const actions = el("div", "glass-actions");
+    let answer = cancel === null ? true : null;
+    const yes = el("button", `btn ${danger ? "danger" : "primary"}`, ok);
+    yes.onclick = () => { answer = field ? field.value : true; dialog.close(); };
+    if (cancel !== null) {
+      const no = el("button", "btn", cancel);
+      no.onclick = () => { answer = field ? null : false; dialog.close(); };
+      actions.append(no);
+    }
+    actions.append(yes);
+    dialog.append(actions);
+    if (field) field.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); yes.click(); } };
+    dialog.addEventListener("cancel", () => { answer = field ? null : cancel === null ? true : false; });
+    dialog.addEventListener("close", () => {
+      dialog.classList.add("leaving");
+      setTimeout(() => dialog.remove(), 180);
+      resolve(answer === null && !field ? false : answer);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    if (field) { field.focus(); field.select(); } else yes.focus();
+  });
+}
+
+function showAlert(message, title = "") {
+  return glassDialog({ message: String(message), title, tone: "error" });
+}
+
+function ask(message, { ok = t("ok"), cancel = t("cancel"), danger = false, title = "" } = {}) {
+  // A question that deletes, erases or stops something gets the red button.
+  const risky = danger || /(delet|elimin|cancell|borr|efface|supprim|lösch|stop|ferm|detén|arrêt|format|rimuov|quita|retir|entfern|eject|espell|expuls|éject|auswerf)/i.test(message);
+  return glassDialog({ message, title, ok, cancel, danger: risky, tone: risky ? "danger" : "" });
+}
+
+function askText(message, value = "", { ok = t("ok"), cancel = t("cancel"), title = "" } = {}) {
+  return glassDialog({ message, title, ok, cancel, input: value ?? "" });
+}
+
 function choose(message, yes, no) {
   return new Promise((resolve) => {
     const dialog = el("dialog", "choose-dialog");
@@ -527,7 +590,7 @@ async function withPeopleLink(call) {
   try {
     return await call();
   } catch (err) {
-    if (err.detail !== PEOPLE_LINK_NEEDED || !confirm(t("peopleLinkConfirm"))) throw err;
+    if (err.detail !== PEOPLE_LINK_NEEDED || !await ask(t("peopleLinkConfirm"))) throw err;
     await post("api/immich/link", {});
     if (state.immich) state.immich.can_delete = true;
     return call();
@@ -537,7 +600,7 @@ async function withPeopleLink(call) {
 // The other faces, to pick the ones that are this same person.
 async function mergePicker(find) {
   let info;
-  try { info = await api("api/immich/discover"); } catch (err) { return alert(err.message); }
+  try { info = await api("api/immich/discover"); } catch (err) { return showAlert(err.message); }
   const others = (info.people || []).filter((p) => p.id !== find.id);
   const name = find.name || t("personUnnamed");
   const dialog = el("dialog", "move-dialog merge-dialog");
@@ -565,11 +628,11 @@ async function mergePicker(find) {
   }
   cancel.onclick = () => dialog.close();
   go.onclick = async () => {
-    if (!confirm(t("personMergeConfirm", { name }))) return;
+    if (!await ask(t("personMergeConfirm", { name }))) return;
     go.disabled = true;
     let done;
     try { done = await withPeopleLink(() => post(`api/immich/people/${find.id}/merge`, { ids: [...picked].join(",") })); }
-    catch (err) { go.disabled = false; return alert(err.message); }
+    catch (err) { go.disabled = false; return showAlert(err.message); }
     dialog.close();
     find.name = done.person.name || find.name;
     snack(t("personMerged", { name: find.name || t("personUnnamed") }));
@@ -605,7 +668,7 @@ async function useAsFace(item) {
     await withPeopleLink(() => post(`api/immich/people/${find.id}/face`, { path: item.path }));
   } catch (err) {
     render();
-    return alert(err.message);
+    return showAlert(err.message);
   }
   faceVersions[find.id] = Date.now();
   snack(t("personFaceDone", { name: find.name || t("personUnnamed") }));
@@ -652,7 +715,7 @@ async function renderFound() {
     const rename = el("button", "chip");
     rename.append(iconEl("rename"), el("span", "", t("personRename")));
     rename.onclick = async () => {
-      const name = prompt(t("personNamePrompt"), find.name || "");
+      const name = await askText(t("personNamePrompt"), find.name || "");
       if (name === null || name.trim() === (find.name || "")) return;
       // Someone already has that name: maybe it's the same person, seen as two faces.
       let same = null;
@@ -665,13 +728,13 @@ async function renderFound() {
         if (answer === null) return;
         if (answer) {
           try { await withPeopleLink(() => post(`api/immich/people/${same.id}/merge`, { ids: find.id })); }
-          catch (err) { return alert(err.message); }
+          catch (err) { return showAlert(err.message); }
           state.find = { type: "person", id: same.id, name: same.name };
           snack(t("personMerged", { name: same.name }));
           return render();
         }
       }
-      try { await post(`api/immich/people/${find.id}`, { name: name.trim() }); } catch (err) { return alert(err.message); }
+      try { await post(`api/immich/people/${find.id}`, { name: name.trim() }); } catch (err) { return showAlert(err.message); }
       find.name = name.trim();
       render();
     };
@@ -684,8 +747,8 @@ async function renderFound() {
     const hide = el("button", "chip");
     hide.append(iconEl("hide"), el("span", "", t("personHide")));
     hide.onclick = async () => {
-      if (!confirm(t("personHideConfirm", { name: find.name || t("personUnnamed") }))) return;
-      try { await post(`api/immich/people/${find.id}`, { hidden: "1" }); } catch (err) { return alert(err.message); }
+      if (!await ask(t("personHideConfirm", { name: find.name || t("personUnnamed") }))) return;
+      try { await post(`api/immich/people/${find.id}`, { hidden: "1" }); } catch (err) { return showAlert(err.message); }
       state.find = null;
       render();
     };
@@ -768,7 +831,7 @@ async function renderMemory(find, seq) {
       tvPlaying = player;
       $("tv-bar-text").textContent = t(done.film ? "tvPlaying" : "tvSlideshow", { name: memoryTitle(m), tv: player.name });
       $("tv-bar").hidden = false;
-    } catch (err) { alert(err.message); }
+    } catch (err) { showAlert(err.message); }
   };
   const save = el("button", "chip");
   save.append(iconEl("download"), el("span", "", t("memorySave")));
@@ -777,7 +840,7 @@ async function renderMemory(find, seq) {
     try {
       const kept = await post("api/memories/film/save", { space: state.space, id: m.id, name: `${memoryTitle(m)} - ${memorySub(m)}`, folder: t("memoriesFolder") });
       snack(t("memorySaved", { name: kept.name }));
-    } catch (err) { alert(err.message); }
+    } catch (err) { showAlert(err.message); }
   };
   chips.append(film, tvChip, save);
   let timer;
@@ -801,7 +864,7 @@ async function renderMemory(find, seq) {
       film.onclick = async () => {
         try {
           showFilm(await post("api/memories/film", { space: state.space, id: m.id, title: memoryTitle(m), subtitle: memorySub(m) }));
-        } catch (err) { alert(err.message); }
+        } catch (err) { showAlert(err.message); }
       };
     }
   };
@@ -926,7 +989,7 @@ async function startPicking() {
     items = await picking.load();
   } catch (err) {
     $("select-btn").disabled = false;
-    return alert(err.message);
+    return showAlert(err.message);
   }
   if (stale(seq)) return;
   Object.assign(picking, { on: true, items });
@@ -1047,7 +1110,7 @@ async function downloadPicked() {
     saveFrom(`${base ? base + "/" : ""}dl/${link.token}/${encodeURIComponent(link.name)}`);
     snack(t("pickDownloading", { n: paths.length }));
   } catch (err) {
-    alert(err.message);
+    showAlert(err.message);
   }
   paintPicking();
 }
@@ -1068,7 +1131,7 @@ async function eachPicked(items, work) {
   }
   picking.busy = false;
   $("select-bar").classList.remove("busy");
-  if (failed.length) alert(t("pickFailed", { n: failed.length, error: failed[0] }));
+  if (failed.length) showAlert(t("pickFailed", { n: failed.length, error: failed[0] }));
   return done;
 }
 
@@ -1419,11 +1482,11 @@ async function immichLinkFor(space, paths) {
     try { info = state.immich = await api("api/immich"); } catch { return true; }  // the server says
   }
   if (!info.active || info.can_delete) return true;
-  if (!confirm(t("immichLinkConfirm"))) return false;
+  if (!await ask(t("immichLinkConfirm"))) return false;
   try {
     await post("api/immich/link", {});
   } catch (err) {
-    alert(err.message);
+    showAlert(err.message);
     return false;
   }
   state.immich = { ...info, can_delete: true };
@@ -1449,7 +1512,7 @@ async function removeItem(path) {
   try {
     ({ id } = await deleteFile(state.space, path));
   } catch (err) {
-    alert(err.message);
+    showAlert(err.message);
     return false;
   }
   loadStatus();
@@ -1470,7 +1533,7 @@ function snack(text, actionLabel, action) {
   button.textContent = actionLabel || "";
   button.onclick = async () => {
     $("snack").hidden = true;
-    try { await action(); } catch (err) { alert(err.message); }
+    try { await action(); } catch (err) { showAlert(err.message); }
   };
   $("snack").hidden = false;
   snackTimer = setTimeout(() => { $("snack").hidden = true; }, 6000);
@@ -1559,7 +1622,7 @@ function devicesCard(info) {
       revoke.title = t("revoke");
       revoke.append(iconEl("close"));
       revoke.onclick = async () => {
-        if (!confirm(t("confirmRevoke", { name: device.name }))) return;
+        if (!await ask(t("confirmRevoke", { name: device.name }))) return;
         await api(`api/devices?${qs({ id: device.id })}`, { method: "DELETE" });
         render();
       };
@@ -1665,10 +1728,10 @@ function immichCard(info) {
       const install = el("button", "btn primary", t(info.setup === "failed" ? "immichRetry" : "immichInstall"));
       install.disabled = !info.disk_ok;
       install.onclick = async () => {
-        if (!confirm(t("immichConfirmInstall"))) return;
+        if (!await ask(t("immichConfirmInstall"))) return;
         install.disabled = true;
         try { await post("api/immich/setup", { search: search.checked ? "1" : "0" }); }
-        catch (err) { install.disabled = false; return alert(err.message); }
+        catch (err) { install.disabled = false; return showAlert(err.message); }
         refreshImmich();
       };
       if (info.can_take_over) {
@@ -1677,10 +1740,10 @@ function immichCard(info) {
         const take = el("button", "btn primary", t("immichTakeOver"));
         take.disabled = !info.disk_ok;
         take.onclick = async () => {
-          if (!confirm(t("immichConfirmTakeOver"))) return;
+          if (!await ask(t("immichConfirmTakeOver"))) return;
           take.disabled = install.disabled = true;
           try { await post("api/immich/setup", { search: search.checked ? "1" : "0", take_over: "1" }); }
-          catch (err) { take.disabled = install.disabled = false; return alert(err.message); }
+          catch (err) { take.disabled = install.disabled = false; return showAlert(err.message); }
           refreshImmich();
         };
         body.append(take);
@@ -1704,7 +1767,7 @@ function immichCard(info) {
     go_.onclick = async () => {
       go_.disabled = true;
       try { immichGuide(await post("api/immich/activate", {})); }
-      catch (err) { go_.disabled = false; alert(err.message); }
+      catch (err) { go_.disabled = false; showAlert(err.message); }
     };
     body.append(go_);
   } else {
@@ -1748,10 +1811,10 @@ function immichSearchRow(info) {
   box.onchange = async () => {
     const on = box.checked;
     const gb = info.memory ? Math.round(info.memory / 1024 ** 3) : "?";
-    if (!confirm(t(on ? "immichSearchConfirmOn" : "immichSearchConfirmOff", { gb }))) { box.checked = !on; return; }
+    if (!await ask(t(on ? "immichSearchConfirmOn" : "immichSearchConfirmOff", { gb }))) { box.checked = !on; return; }
     box.disabled = true;
     try { await post("api/immich/search", { on: on ? "1" : "0" }); }
-    catch (err) { box.checked = !on; box.disabled = false; return alert(err.message); }
+    catch (err) { box.checked = !on; box.disabled = false; return showAlert(err.message); }
     refreshImmich();
   };
   return wrap;
@@ -1771,8 +1834,8 @@ function immichRemoteRow(info) {
     wrap.append(phone);
     return wrap;
   }
-  const askHost = () => {
-    const host = (r.suggested || prompt(t("immichRemoteAsk"), "foto.") || "").trim();
+  const askHost = async () => {
+    const host = (r.suggested || await askText(t("immichRemoteAsk"), "foto.") || "").trim();
     return host && host !== "foto." ? host : "";
   };
   if (r.mode === "manual") {
@@ -1781,10 +1844,10 @@ function immichRemoteRow(info) {
       copyField(t("immichRemoteHost"), host), copyField(t("immichRemoteService"), r.service || ""));
     const added = el("button", "btn", t("immichRemoteAdded"));
     added.onclick = async () => {
-      const name = askHost();
+      const name = await askHost();
       if (!name) return;
       try { await post("api/immich/remote", { hostname: name, manual: "1" }); }
-      catch (err) { return alert(err.message); }
+      catch (err) { return showAlert(err.message); }
       refreshImmich();
     };
     wrap.append(added);
@@ -1793,12 +1856,12 @@ function immichRemoteRow(info) {
   wrap.append(el("p", "card-sub wrap", t("immichRemotePitch")));
   const on = el("button", "btn", t("immichRemoteOn"));
   on.onclick = async () => {
-    const host = askHost();
-    if (!host || !confirm(t("immichConfirmRemote", { host }))) return;
+    const host = await askHost();
+    if (!host || !await ask(t("immichConfirmRemote", { host }))) return;
     on.disabled = true;
     on.textContent = t("wait");
     try { await post("api/immich/remote", { hostname: host }); }
-    catch (err) { on.disabled = false; on.textContent = t("immichRemoteOn"); return alert(err.message); }
+    catch (err) { on.disabled = false; on.textContent = t("immichRemoteOn"); return showAlert(err.message); }
     await refreshImmich();
     immichGuide(null);
   };
@@ -1851,8 +1914,8 @@ function immichGuide(creds) {
   } else {
     const again = el("button", "btn", t("immichNewPassword"));
     again.onclick = async () => {
-      if (!confirm(t("immichConfirmNewPassword"))) return;
-      try { immichGuide(await post("api/immich/password", {})); } catch (err) { alert(err.message); }
+      if (!await ask(t("immichConfirmNewPassword"))) return;
+      try { immichGuide(await post("api/immich/password", {})); } catch (err) { showAlert(err.message); }
     };
     step(t("immichGuide3Again"), copyField(t("immichEmail"), email), again);
   }
@@ -1902,7 +1965,7 @@ async function pairPhone() {
   try {
     pairing = await post("api/devices/pairing", {});
   } catch (err) {
-    return alert(err.message);
+    return showAlert(err.message);
   }
   clearInterval(pairTimer);
   const qr = el("div", "qr");
@@ -1968,11 +2031,11 @@ async function reviewCode() {
     try {
       show(await post("api/devices/review", {}));
     } catch (err) {
-      alert(err.message);
+      showAlert(err.message);
     }
   };
   stop.onclick = async () => {
-    if (!confirm(t("reviewStopConfirm"))) return;
+    if (!await ask(t("reviewStopConfirm"))) return;
     await api("api/devices/review", { method: "DELETE" });
     dialog.close();
   };
@@ -1980,19 +2043,19 @@ async function reviewCode() {
   try {
     show(await api("api/devices/review"));
   } catch (err) {
-    return alert(err.message);
+    return showAlert(err.message);
   }
   if (!dialog.open) dialog.showModal();
 }
 
 async function connectPhone() {
-  const name = prompt(t("deviceNamePrompt"), "iPhone");
+  const name = await askText(t("deviceNamePrompt"), "iPhone");
   if (!name) return;
   let info;
   try {
     info = await post("api/devices", { name });
   } catch (err) {
-    return alert(err.message);
+    return showAlert(err.message);
   }
   showConnect($("device-dialog"), copyField, info, name);
 }
@@ -2050,7 +2113,7 @@ function shareLink(what) {
       linkMade(link, withPassword.checked ? password.value.trim() : "");
     } catch (err) {
       ok.disabled = false;
-      alert(err.message);
+      showAlert(err.message);
     }
   };
   const actions = el("div", "dialog-actions");
@@ -2128,7 +2191,7 @@ function tailscaleSteps(ts) {
     go2.onclick = async () => {
       go2.disabled = true;
       try { await post("api/tailscale/install", {}); dialog.close(); render(); }
-      catch (err) { go2.disabled = false; alert(tError(err.message)); }
+      catch (err) { go2.disabled = false; showAlert(tError(err.message)); }
     };
     actions.append(go2);
   }
@@ -2155,13 +2218,13 @@ function linksCard(info) {
     copy.title = t("copy");
     copy.append(iconEl("copy"));
     copy.onclick = async () => {
-      try { await navigator.clipboard.writeText(link.url); snack(t("linkCopied")); } catch { prompt(t("linkAddress"), link.url); }
+      try { await navigator.clipboard.writeText(link.url); snack(t("linkCopied")); } catch { await askText(t("linkAddress"), link.url); }
     };
     const stop = el("button", "icon-btn danger-icon");
     stop.title = t("linkStop");
     stop.append(iconEl("close"));
     stop.onclick = async () => {
-      if (!confirm(t("linkStopConfirm", { name: link.title || t("linkThese") }))) return;
+      if (!await ask(t("linkStopConfirm", { name: link.title || t("linkThese") }))) return;
       await api(`api/links?${qs({ token: link.token })}`, { method: "DELETE" });
       render();
     };
@@ -2211,7 +2274,7 @@ function computerCard(info, fresh) {
   if (!info.on) {
     body.append(el("p", "", t("computerIntro", { family: info.family })));
     const on = el("button", "btn primary", t("computerTurnOn"));
-    on.onclick = () => computerPassword().catch((err) => alert(tError(err.message)));
+    on.onclick = () => computerPassword().catch((err) => showAlert(tError(err.message)));
     body.append(on);
     node.append(body);
     return node;
@@ -2221,9 +2284,9 @@ function computerCard(info, fresh) {
     body.append(copyField(t("computerPassword"), fresh.password), el("p", "computer-once", t("computerPasswordOnce")));
   }
   const again = el("button", "btn", t("computerNewPassword"));
-  again.onclick = () => {
-    if (!confirm(t("computerNewPasswordConfirm"))) return;
-    computerPassword().catch((err) => alert(tError(err.message)));
+  again.onclick = async () => {
+    if (!await ask(t("computerNewPasswordConfirm"))) return;
+    computerPassword().catch((err) => showAlert(tError(err.message)));
   };
   body.append(again);
   const folders = t("computerFolders", { share: info.share, family: info.family });
@@ -2243,9 +2306,9 @@ function computerCard(info, fresh) {
   body.append(computerSteps(t("computerIphone"), [t("computerIphone1")], info.smb));
   const off = el("button", "btn link subtle", t("computerTurnOff"));
   off.onclick = async () => {
-    if (!confirm(t("computerTurnOffConfirm"))) return;
+    if (!await ask(t("computerTurnOffConfirm"))) return;
     try { await api("api/computer", { method: "DELETE" }); renderSeq++; renderComputer(); }
-    catch (err) { alert(tError(err.message)); }
+    catch (err) { showAlert(tError(err.message)); }
   };
   body.append(off);
   node.append(body);
@@ -2348,7 +2411,7 @@ function backupCard(info) {
     now.disabled = info.running;
     now.onclick = async () => {
       now.disabled = true;
-      try { await post("api/backup/run", {}); } catch (err) { alert(err.message); }
+      try { await post("api/backup/run", {}); } catch (err) { showAlert(err.message); }
       setTimeout(refreshBackup, 800);
     };
     body.append(now);
@@ -2357,7 +2420,7 @@ function backupCard(info) {
       check.onclick = async () => {
         check.disabled = true;
         check.textContent = t("backupVerifying");
-        try { await post("api/backup/verify", {}); } catch (err) { alert(err.message); }
+        try { await post("api/backup/verify", {}); } catch (err) { showAlert(err.message); }
         refreshBackup();
       };
       body.append(check);
@@ -2608,9 +2671,9 @@ async function renderCollection() {
   back.onclick = () => go("personal", "collections");
   const rename = el("a", "", t("rename"));
   rename.onclick = async () => {
-    const name = prompt(t("collectionName"), col.name);
+    const name = await askText(t("collectionName"), col.name);
     if (!name || name === col.name) return;
-    try { await post("api/collections/rename", { id: col.id, name }); } catch (err) { alert(err.message); }
+    try { await post("api/collections/rename", { id: col.id, name }); } catch (err) { showAlert(err.message); }
     render();
   };
   const share = el("a", "", t("linkShort"));
@@ -2619,7 +2682,7 @@ async function renderCollection() {
   if (col.mine || (state.user && state.user.is_admin)) {
     const del = el("a", "danger-link", t("deleteCollection"));
     del.onclick = async () => {
-      if (!confirm(t("confirmDeleteCollection", { name: col.name }))) return;
+      if (!await ask(t("confirmDeleteCollection", { name: col.name }))) return;
       await api(`api/collections?${qs({ id: col.id })}`, { method: "DELETE" });
       go("personal", "collections");
     };
@@ -2673,7 +2736,7 @@ function collectionForm(kind, onDone) {
       dialog.close();
       onDone(id, name.value.trim());
     } catch (err) {
-      alert(err.message);
+      showAlert(err.message);
     }
   };
   const actions = el("div", "dialog-actions");
@@ -2704,7 +2767,7 @@ async function chooseCollection(space, title, newOnes, onPick) {
   try {
     ({ collections: list } = await api("api/collections"));
   } catch (err) {
-    return alert(err.message);
+    return showAlert(err.message);
   }
   // Private files can't go into a shared collection.
   const fits = list.filter((c) => space === "family" || !c.shared);
@@ -2714,7 +2777,7 @@ async function chooseCollection(space, title, newOnes, onPick) {
     try {
       await onPick(id, name);
     } catch (err) {
-      alert(err.message);
+      showAlert(err.message);
     }
   };
   if (!fits.length) picks.append(el("p", "muted", t("noCollections")));
@@ -2792,7 +2855,7 @@ async function renderDisks() {
   checkNow.onclick = async () => {
     checkNow.disabled = true;
     checkNow.textContent = t("healthChecking");
-    try { await api("api/disks/health", { method: "POST" }); } catch (err) { alert(err.message); }
+    try { await api("api/disks/health", { method: "POST" }); } catch (err) { showAlert(err.message); }
     render();
   };
   page.append(checkNow);
@@ -2833,7 +2896,7 @@ async function alertsCard() {
     box.onchange = async () => {
       box.disabled = true;
       try { await post("api/alerts/phones", { id: phone.id, on: box.checked ? "1" : "0" }); }
-      catch (err) { box.checked = !box.checked; alert(err.message); }
+      catch (err) { box.checked = !box.checked; showAlert(err.message); }
       box.disabled = false;
     };
     name.append(box, iconEl("phone"), el("span", "", phone.name));
@@ -2841,7 +2904,7 @@ async function alertsCard() {
     test.onclick = async () => {
       test.disabled = true;
       try { await post("api/alerts/test", { id: phone.id }); test.textContent = t("alertsTestSent"); }
-      catch (err) { alert(err.message); }
+      catch (err) { showAlert(err.message); }
       test.disabled = false;
     };
     row.append(name, test);
@@ -3039,13 +3102,13 @@ function diskCard(disk, info, taken) {
 }
 
 async function ejectDisk(disk, role) {
-  if (!confirm(t(role === "nas" ? "confirmEjectNas" : "confirmEject", { name: disk.model }))) return;
+  if (!await ask(t(role === "nas" ? "confirmEjectNas" : "confirmEject", { name: disk.model }))) return;
   // The NAS disk holds everything: ask twice.
-  if (role === "nas" && !confirm(t("confirmEjectNas2"))) return;
+  if (role === "nas" && !await ask(t("confirmEjectNas2"))) return;
   try {
     await post("api/disks/eject", { role });
   } catch (err) {
-    return alert(err.message);
+    return showAlert(err.message);
   }
   snack(t("ejected", { name: disk.model }));
   if (role === "nas") return loadStatus();
@@ -3054,11 +3117,11 @@ async function ejectDisk(disk, role) {
 
 // Changing disks restarts the add-on: wait for it to come back, then reload the page.
 async function diskAction(question, action) {
-  if (!confirm(question)) return;
+  if (!await ask(question)) return;
   try {
     await action();
   } catch (err) {
-    return alert(err.message);
+    return showAlert(err.message);
   }
   showEmpty(t("restarting"), t("restartingText"));
   $("disks").hidden = true;
@@ -3131,7 +3194,7 @@ function moveCard(m, info, seq) {
       if (!taken("storage")) button(t("moveEraseStorage"), "btn", () => askErase(old, "storage"));
     }
     button(t(m.erased ? "close" : "moveKeepOld"), "btn", async () => {
-      try { await post("api/disks/move/close", {}); } catch (err) { return alert(err.message); }
+      try { await post("api/disks/move/close", {}); } catch (err) { return showAlert(err.message); }
       render();
     });
   }
@@ -3164,7 +3227,7 @@ function askErase(name, role) {
   dialog.onclose = () => {
     const typed = $("format-confirm").value.trim().toUpperCase();
     if (dialog.returnValue !== "ok") return;
-    if (typed !== t("formatWord")) return alert(tError("Formatting not confirmed"));
+    if (typed !== t("formatWord")) return showAlert(tError("Formatting not confirmed"));
     diskAction(t(role === "backup" ? "moveEraseBackupConfirm" : "moveEraseStorageConfirm", { name }),
       () => post("api/disks/move/erase", { role, confirm: "FORMAT" }));
   };
@@ -3186,7 +3249,7 @@ function askInitialize(disk, part) {
   dialog.onclose = () => {
     const typed = $("format-confirm").value.trim().toUpperCase();
     if (dialog.returnValue !== "ok") return;
-    if (typed !== t("formatWord")) return alert(tError("Formatting not confirmed"));
+    if (typed !== t("formatWord")) return showAlert(tError("Formatting not confirmed"));
     diskAction(t("confirmInitialize"), () => post("api/disks/initialize", { role: part.role, confirm: "FORMAT" }));
   };
   dialog.showModal();
@@ -3371,7 +3434,7 @@ async function renderTrash() {
   $("subtitle").textContent = days ? t("trashNote", { n: days }) : t("trashNoteForever");
   $("empty-trash").hidden = !items.length;
   $("empty-trash").onclick = async () => {
-    if (!confirm(t("confirmEmptyTrash", { n: items.length }))) return;
+    if (!await ask(t("confirmEmptyTrash", { n: items.length }))) return;
     await api("api/trash?all=1", { method: "DELETE" });
     render();
     loadStatus();
@@ -3414,7 +3477,7 @@ function trashRow(item) {
         go(where.space, "files", parent);
       });
     } catch (err) {
-      alert(err.message);
+      showAlert(err.message);
     }
     render();
     loadStatus();
@@ -3424,7 +3487,7 @@ function trashRow(item) {
   del.append(iconEl("trash"));
   del.onclick = async (e) => {
     e.stopPropagation();
-    if (!confirm(t("confirmDeleteForever", { name: item.name }))) return;
+    if (!await ask(t("confirmDeleteForever", { name: item.name }))) return;
     await api(`api/trash?${qs({ id: item.id })}`, { method: "DELETE" });
     render();
     loadStatus();
@@ -3475,7 +3538,7 @@ async function moveItem(space, path, toSpace, toPath) {
   try {
     await post("api/move", { space, path, to_space: toSpace, to_path: toPath });
   } catch (err) {
-    alert(err.message);
+    showAlert(err.message);
   }
   render();
 }
@@ -3535,7 +3598,7 @@ function inlineRename(host, entry, save) {
     busy = true;
     const newExt = extOf(name);
     if (ext && newExt.toLowerCase() !== ext.toLowerCase()
-        && !confirm(t("changeExt", { old: ext, ext: newExt || t("noExt") }))) {
+        && !await ask(t("changeExt", { old: ext, ext: newExt || t("noExt") }))) {
       name = name.slice(0, name.length - newExt.length) + ext;  // keep the old extension
       input.value = name;
     }
@@ -3628,13 +3691,13 @@ async function showVersions(entry) {
       text.append(el("div", "home-name", `${dayFmt.format(when)}, ${timeFmt.format(when)}`), el("div", "card-sub", formatSize(v.size)));
       const buttons = el("div", "version-buttons");
       const restore = (mode) => async () => {
-        if (mode === "replace" && !confirm(t("versionsReplaceConfirm", { name: entry.name }))) return;
+        if (mode === "replace" && !await ask(t("versionsReplaceConfirm", { name: entry.name }))) return;
         try {
           const done = await post("api/versions/restore", { space, path: entry.path, id: v.id, mode });
           dialog.close();
           snack(t(mode === "replace" ? "versionsReplaced" : "versionsCopied", { name: done.name }));
           render();
-        } catch (err) { alert(err.message); }
+        } catch (err) { showAlert(err.message); }
       };
       if (!info.kept_by_immich) {
         const back = el("button", "btn primary small", t("versionsRestore"));
@@ -3740,7 +3803,7 @@ async function startCopy(from, entry, space, path) {
   try {
     await post("api/disk/copy", { space: from, path: entry.path, to_space: space, to_path: path });
   } catch (err) {
-    return alert(err.message);
+    return showAlert(err.message);
   }
   snack(t("copyStarted", { name: entry.name }));
   watchCopies();
@@ -3757,7 +3820,7 @@ function watchCopies() {
     const running = jobs.filter((j) => j.state === "copying");
     for (const job of jobs.filter((j) => j.state !== "copying" && !copiesSeen.has(j.id))) {
       copiesSeen.add(job.id);
-      if (job.state === "error") alert(t("copyFailed", { name: job.name, error: job.error }));
+      if (job.state === "error") showAlert(t("copyFailed", { name: job.name, error: job.error }));
       else snack(t("copyDone", { name: job.name, where: t(job.space === "personal" ? "mySpace" : "family") }),
         t("open"), () => go(job.space, "files", job.path));
       loadStatus();
@@ -3860,7 +3923,7 @@ $("v-fav").onclick = async () => {
     viewerChanged = true;
     paintFavButton(item);
   } catch (err) {
-    alert(err.message);
+    showAlert(err.message);
   }
 };
 
@@ -3930,7 +3993,7 @@ async function chooseTv() {
   try {
     info = await api("api/tv/players");
   } catch (err) {
-    alert(err.message);
+    showAlert(err.message);
     return null;
   }
   const dialog = $("tv-dialog");
@@ -3974,7 +4037,7 @@ async function playOnTv(items, label) {
       body: JSON.stringify({ entity_id: player.id, items }),
     });
   } catch (err) {
-    alert(err.message);
+    showAlert(err.message);
     return null;
   }
   tvPlaying = player;
@@ -4675,10 +4738,10 @@ main.ondrop = (e) => {
 };
 
 $("new-folder").onclick = async () => {
-  const name = prompt(t("newFolderPrompt"));
+  const name = await askText(t("newFolderPrompt"));
   if (!name) return;
   try { await post("api/folders", { space: state.space, path: state.path, name }); render(); }
-  catch (err) { alert(err.message); }
+  catch (err) { showAlert(err.message); }
 };
 
 // --- Disk status and setup wizard --------------------------------------------
@@ -4890,7 +4953,7 @@ async function runDiskAction(button, url, fields) {
     await post(url, fields);
     if (await loadStatus()) render();
   } catch (err) {
-    alert(err.message);
+    showAlert(err.message);
     loadDisks();
   }
 }

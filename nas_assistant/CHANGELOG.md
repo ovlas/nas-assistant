@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.47
+## 1.2.48
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- Every message, question and text box is now a glass sheet, like Apple's Liquid Glass (frosted, a light rim, the page softly blurred behind), instead of the browser's grey boxes; questions that delete, erase or stop something have a red button and a red sign, errors an orange one. Every dialog of the app and the little bar at the bottom got the same glass look, in light and dark
 - **Tailscale**, recommended to administrators on the Home page, never required: on a yes NAS Assistant installs the Tailscale add-on and starts it, says how to sign in (the one step left) and how to add phones and computers. With Tailscale on, the Computer page gives the network drive's Tailscale address, the same drive as at home from anywhere
 - Before erasing a disk whose filesystem the NAS can't use (a Mac's, FAT32…), the dialog now says plainly that there are probably files on it and to copy them first
 - **Memories**: on top of Photos, "On this day" shows the photos of this day in the years before, one card per year (or this month, years ago). A memory can become a little **film**, like the iPhone's: slow zooms, soft crossfades, upright photos on a blurred copy of themselves, the title on the first photo and calm piano music made for NAS Assistant. It is made in the background and kept; watch it full screen, put it **on the TV**, or **keep** it in your space (Memories folder) to share it
