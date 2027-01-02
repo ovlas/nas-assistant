@@ -28,6 +28,8 @@ os.environ.update({
     "NAS_MOVE_ROOT": str(ROOT / "move"),
     "NAS_ALERTS_FILE": str(ROOT / "alerts.json"),
     "NAS_LINKS_FILE": str(ROOT / "links.json"),
+    "NAS_TAILSCALE_FILE": str(ROOT / "tailscale.json"),
+    "NAS_TAILSCALE_ADDRESS": "",
 })
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 

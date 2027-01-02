@@ -125,6 +125,22 @@ in earlier years. A card opens the memory's photos, with:
 - **Keep the film**: copies it into your space (a **Memories** folder, in your language), where it is a video like
   any other: share it with a link, download it, put it in an album.
 
+## Tailscale (recommended, never required)
+
+From outside home NAS Assistant works through its public address (a Cloudflare Tunnel). **Tailscale** is a safer
+extra: a private, encrypted road from the family's phones and computers to home, with no 100 MB limit for big files,
+free for a family. Administrators see **Safer from outside: Tailscale** on the Home page (**Not now** hides it):
+
+1. **Install Tailscale**: NAS Assistant installs the Tailscale add-on (Home Assistant Community Add-ons) and starts it.
+2. Sign in on Tailscale's page in Home Assistant (**Sign in to Tailscale** opens it), with a Google, Apple or
+   Microsoft account. This is the one step NAS Assistant can't do for you.
+3. On each phone or computer, install the Tailscale app and sign in with the same account.
+4. With Tailscale on, the **Computer** page gives the network drive's Tailscale address (`smb://100.x.y.z`): the
+   same drive as at home, from anywhere, at full speed. The drive lets in Tailscale's addresses only while Tailscale is
+   running on the server.
+
+The public address keeps working; Tailscale can be removed any time from Home Assistant's add-ons.
+
 ## Share a link
 
 For someone without Home Assistant (grandparents, a friend, a relative abroad): **Share a link** makes a secret

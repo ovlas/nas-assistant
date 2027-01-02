@@ -242,6 +242,12 @@ def _section(name: str, path: Path, logins: List[str], space: str, mac: str) -> 
     ]
 
 
+def _networks() -> str:
+    """Who may connect: the home network, and the family's own devices on Tailscale when it is on."""
+    from . import tailscale
+    return LOCAL_NETWORKS + (f" {tailscale.TAILNET}" if tailscale.address() else "")
+
+
 def config_text(users: Dict[str, dict], root: Path, xattrs: bool) -> str:
     """smb.conf: one share for each person's own space, one for Family (everyone who is on)."""
     mac = "catia fruit streams_xattr" if xattrs else "catia"
@@ -260,7 +266,7 @@ def config_text(users: Dict[str, dict], root: Path, xattrs: bool) -> str:
         "  idmap config * : range = 3000-7999",
         "  map to guest = never",
         "  restrict anonymous = 2",
-        f"  hosts allow = {LOCAL_NETWORKS}",
+        f"  hosts allow = {_networks()}",
         "  load printers = no",
         "  printing = bsd",
         "  printcap name = /dev/null",
@@ -383,7 +389,13 @@ def status(user: User) -> dict:
         "smb": f"smb://{_lan_ip}" if _lan_ip else f"smb://{HOST}.local",
         "windows": f"\\\\{_lan_ip}" if _lan_ip else f"\\\\{HOST}.local",
         "webdav": f"{public}/dav/" if public else "",
+        "tailscale": f"smb://{_tailscale()}" if _tailscale() else "",
     }
+
+
+def _tailscale() -> str:
+    from . import tailscale
+    return tailscale.address()
 
 
 def set_lan_ip(address: str) -> None:

@@ -1535,6 +1535,7 @@ async function renderHome() {
     trashCard(data.trash),
     collectionsCard(state.collections.collections),
     state.links.links.some((l) => l.alive) ? linksCard(state.links) : document.createDocumentFragment(),
+    state.user && state.user.is_admin ? tailscaleCard() : document.createDocumentFragment(),
     // With Immich on, the phone is backed up by the Immich app: the other ways are in Phone backup.
     state.immich && state.immich.active ? document.createDocumentFragment() : devicesCard(state.devices),
     favoritesCard(data.favorites),
@@ -2078,6 +2079,64 @@ function linkMade(link, password) {
     link.outside ? document.createDocumentFragment() : el("p", "notice", t("linkHomeOnly")), actions);
 }
 
+// Tailscale, recommended, never required: a private road from the family's devices to home.
+function tailscaleCard() {
+  const slot = el("div");
+  api("api/tailscale").then((ts) => {
+    if (ts.on && !ts.error) return;  // all set: it shows on the Computer page
+    if (!ts.installed && !ts.installing && ts.dismissed) return;
+    const node = card("tailscale-card", "lock", APP_COLORS.computer, t("tsTitle"), t(ts.installed ? "tsSignInSub" : "tsSub"));
+    const body = el("div", "card-body");
+    const actions = el("div", "part-actions");
+    if (ts.error) body.append(el("p", "notice", tError(ts.error)));
+    if (ts.installing) {
+      body.append(el("p", "card-sub wrap", t("tsInstalling")));
+      setTimeout(() => { if (state.view === "home") render(); }, 5000);
+    } else if (!ts.installed) {
+      body.append(el("p", "card-sub wrap", t("tsWhy")));
+      const how = el("button", "btn primary", t("tsHow"));
+      how.onclick = () => tailscaleSteps(ts);
+      const later = el("button", "btn", t("tsLater"));
+      later.onclick = async () => { await post("api/tailscale/dismiss", {}); slot.remove(); };
+      actions.append(how, later);
+    } else {
+      body.append(el("p", "card-sub wrap", t("tsSignIn")));
+      const open = el("a", "btn primary", t("tsOpen"));
+      open.href = ts.panel;
+      open.target = "_top";  // Home Assistant's own page for the add-on, where the sign-in is
+      const steps = el("button", "btn", t("tsHow"));
+      steps.onclick = () => tailscaleSteps(ts);
+      actions.append(open, steps);
+    }
+    if (actions.children.length) body.append(actions);
+    node.append(body);
+    slot.replaceWith(node);
+  }).catch(() => slot.remove());
+  return slot;
+}
+
+function tailscaleSteps(ts) {
+  const dialog = $("collection-dialog");
+  const list = el("ol", "ts-steps");
+  for (const key of ["tsStep1", "tsStep2", "tsStep3", "tsStep4"]) list.append(el("li", "", t(key)));
+  const actions = el("div", "dialog-actions");
+  const close = el("button", "btn", t("close"));
+  close.onclick = () => dialog.close();
+  actions.append(close);
+  if (!ts.installed) {
+    const go2 = el("button", "btn primary", t("tsInstall"));
+    go2.onclick = async () => {
+      go2.disabled = true;
+      try { await post("api/tailscale/install", {}); dialog.close(); render(); }
+      catch (err) { go2.disabled = false; alert(tError(err.message)); }
+    };
+    actions.append(go2);
+  }
+  dialog.replaceChildren(el("h2", "", t("tsTitle")), el("p", "card-sub wrap", t("tsWhy")), list,
+    el("p", "card-sub wrap", t("tsNote")), actions);
+  dialog.showModal();
+}
+
 const shortDay = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short" });
 
 function linksCard(info) {
@@ -2170,6 +2229,10 @@ function computerCard(info, fresh) {
   const folders = t("computerFolders", { share: info.share, family: info.family });
   body.append(computerSteps(t("computerHome"), [t("computerHome1", { name: info.name }), t("computerHome2"), folders],
     info.smb));
+  if (info.tailscale) {
+    // Tailscale on: the same network drive from anywhere, full speed, no size limit.
+    body.append(computerSteps(t("computerTailscale"), [t("computerTailscale1"), t("computerHome2"), folders], info.tailscale));
+  }
   if (info.webdav) {
     body.append(computerSteps(t("computerAway"), [t("computerAway1"), t("computerAway2"), folders], info.webdav));
     body.append(el("p", "card-sub computer-note", t("computerAwayBig")));
@@ -3112,6 +3175,12 @@ function askInitialize(disk, part) {
   const dialog = $("format-dialog");
   const name = el("span", "", part.size ? `${disk.model} (${formatSize(part.size)})` : disk.model).innerHTML;
   $("format-text").innerHTML = t("initText", { name });
+  // A filesystem the NAS can't use (a Mac's, an old FAT…) usually means files someone wants:
+  // said plainly before the word is typed.
+  if (part.fstype && part.fstype !== "none") {
+    const fs = el("span", "", FS_NAMES[part.fstype] || part.fstype).innerHTML;
+    $("format-text").innerHTML += `<br><br>${t("initHasFiles", { fs })}`;
+  }
   $("format-word").innerHTML = t("formatConfirm", { word: t("formatWord") });
   $("format-confirm").value = "";
   dialog.onclose = () => {
@@ -4635,7 +4704,8 @@ async function loadStatus() {
   }
 }
 
-const FS_NAMES = { ext4: "ext4", exfat: "exFAT", ntfs: "NTFS", vfat: "FAT32" };
+const FS_NAMES = { ext4: "ext4", exfat: "exFAT", ntfs: "NTFS", vfat: "FAT32", apfs: "APFS (Mac)", hfsplus: "Mac OS (HFS+)",
+  btrfs: "Btrfs", xfs: "XFS", ext3: "ext3", ext2: "ext2" };
 
 function showSetup(visible, disk) {
   $("setup").hidden = !visible;

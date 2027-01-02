@@ -21,7 +21,7 @@ from urllib.parse import urlencode, quote
 
 from . import move as nas_move
 from . import links as share_links
-from . import memories
+from . import memories, tailscale
 from . import alerts, albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, shares, storage, tv, webdav
 from .auth import User, admin_user, avatar, current_user
 from .kinds import media_kind
@@ -78,6 +78,7 @@ async def start_disk_watch():
     # disk it moved away from is never taken back as an old NAS disk.
     await nas_move.on_start()
     asyncio.get_running_loop().create_task(plugplay.watch())
+    asyncio.get_running_loop().create_task(tailscale.watch())
 
 
 @app.on_event("shutdown")
@@ -1502,6 +1503,25 @@ async def make_link(request: Request, user: User = Depends(current_user)):
         str(data.get("password") or ""), str(data.get("space") or ""), str(data.get("path") or ""),
         str(data.get("album") or ""), data.get("items") if isinstance(data.get("items"), list) else None)
     return {**link, "url": f"{PUBLIC_URL or LAN_IP_URL}/s/{link['token']}", "outside": bool(PUBLIC_URL)}
+
+
+@app.get("/api/tailscale")
+async def tailscale_status(user: User = Depends(current_user)):
+    """Tailscale: its address for everyone; for administrators, whether it is installed and signed in."""
+    return await tailscale.status(user.is_admin)
+
+
+@app.post("/api/tailscale/install")
+async def tailscale_install(user: User = Depends(admin_user)):
+    """Install and start the Tailscale add-on (only on a yes: NAS Assistant never does it by itself)."""
+    await tailscale.install()
+    return await tailscale.status(True)
+
+
+@app.post("/api/tailscale/dismiss")
+async def tailscale_dismiss(user: User = Depends(admin_user)):
+    tailscale.dismiss()
+    return {"ok": True}
 
 
 @app.get("/api/links")
