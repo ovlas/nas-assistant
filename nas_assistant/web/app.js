@@ -556,9 +556,9 @@ function showAlert(message, title = "") {
   return glassDialog({ message: String(message), title, tone: "error" });
 }
 
-function ask(message, { ok = t("ok"), cancel = t("cancel"), danger = false, title = "" } = {}) {
+function ask(message, { ok = t("ok"), cancel = t("cancel"), danger = null, title = "" } = {}) {
   // A question that deletes, erases or stops something gets the red button.
-  const risky = danger || /(delet|elimin|cancell|borr|efface|supprim|lösch|stop|ferm|detén|arrêt|format|rimuov|quita|retir|entfern|eject|espell|expuls|éject|auswerf)/i.test(message);
+  const risky = danger === true || danger !== false && /(delet|elimin|cancell|borr|efface|supprim|lösch|stop|ferm|detén|arrêt|format|rimuov|quita|retir|entfern|eject|espell|expuls|éject|auswerf)/i.test(message);
   return glassDialog({ message, title, ok, cancel, danger: risky, tone: risky ? "danger" : "" });
 }
 
@@ -1785,6 +1785,7 @@ function immichCard(info) {
     body.append(guide, open);
   }
   if (info.setup === "ready" && admin) body.append(immichSearchRow(info));
+  if (info.setup === "ready" && admin && info.search) body.append(allPhotosRow());
   if (info.setup === "ready" && admin) body.append(immichRemoteRow(info));
   node.append(body);
   return node;
@@ -1817,6 +1818,31 @@ function immichSearchRow(info) {
     catch (err) { box.checked = !on; box.disabled = false; return showAlert(err.message); }
     refreshImmich();
   };
+  return wrap;
+}
+
+// Faces and search on all the photos of everyone's space, not only the phone's: Immich reads
+// links to them, never the photos' own folders (see immich_photos.py). Only on an ext4 disk.
+function allPhotosRow() {
+  const wrap = el("div", "immich-search");
+  api("api/immich/all-photos").then((st) => {
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = st.on;
+    box.disabled = !st.possible && !st.on;
+    const label = el("label", "check-row");
+    label.append(box, el("span", "", t("allPhotos")));
+    wrap.append(label, el("p", "card-sub wrap", t(st.possible || st.on ? "allPhotosText" : "allPhotosNeedsExt4",
+      { fs: FS_NAMES[st.fstype] || st.fstype || "?" })));
+    box.onchange = async () => {
+      const on = box.checked;
+      if (!await ask(t(on ? "allPhotosConfirmOn" : "allPhotosConfirmOff"), { danger: false })) { box.checked = !on; return; }
+      box.disabled = true;
+      try { await post("api/immich/all-photos", { on: on ? "1" : "0" }); snack(t(on ? "allPhotosOn" : "allPhotosOff")); }
+      catch (err) { box.checked = !on; showAlert(tError(err.message)); }
+      box.disabled = false;
+    };
+  }).catch(() => wrap.remove());
   return wrap;
 }
 

@@ -47,6 +47,8 @@ EXCLUDED_PATHS = (
     # Immich: its photos are copied from each user's Immich folder (users/<id>/Immich); what it
     # makes from them is made again. Its own database dumps (.immich/backups) are kept.
     ".immich/library", ".immich/thumbs", ".immich/encoded-video", ".immich/upload",
+    # The links Immich reads for faces on all photos (immich_photos.py): the photos are copied from their folders.
+    ".immich_photos",
 )
 CHUNK = 4 * 1024 * 1024
 

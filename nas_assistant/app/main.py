@@ -21,7 +21,7 @@ from urllib.parse import urlencode, quote
 
 from . import move as nas_move
 from . import links as share_links
-from . import memories, tailscale
+from . import immich_photos, memories, tailscale
 from . import alerts, albums, auth, backup, cleanup, devices, diskadmin, disks, dlna, downloads, favorites, grants, health, immich, media, pieces, plugplay, rawdisk, settings_copy, shares, storage, tv, webdav
 from .auth import User, admin_user, avatar, current_user
 from .kinds import media_kind
@@ -79,6 +79,7 @@ async def start_disk_watch():
     await nas_move.on_start()
     asyncio.get_running_loop().create_task(plugplay.watch())
     asyncio.get_running_loop().create_task(tailscale.watch())
+    asyncio.get_running_loop().create_task(immich_photos.watch())
 
 
 @app.on_event("shutdown")
@@ -1503,6 +1504,18 @@ async def make_link(request: Request, user: User = Depends(current_user)):
         str(data.get("password") or ""), str(data.get("space") or ""), str(data.get("path") or ""),
         str(data.get("album") or ""), data.get("items") if isinstance(data.get("items"), list) else None)
     return {**link, "url": f"{PUBLIC_URL or LAN_IP_URL}/s/{link['token']}", "outside": bool(PUBLIC_URL)}
+
+
+@app.get("/api/immich/all-photos")
+async def all_photos_status(user: User = Depends(admin_user)):
+    return await run_in_threadpool(immich_photos.status)
+
+
+@app.post("/api/immich/all-photos")
+async def all_photos_turn(request: Request, user: User = Depends(admin_user)):
+    """Faces and search on all photos (through links, never the photos' folders): on or off."""
+    (on,) = await _fields(request, "on")
+    return await immich_photos.turn(on == "1")
 
 
 @app.get("/api/tailscale")

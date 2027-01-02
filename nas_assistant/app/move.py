@@ -45,7 +45,7 @@ MOVE_STATE = os.environ.get("NAS_MOVE_STATE", "none")
 MOVE_DEVICE = os.environ.get("NAS_MOVE_DEVICE", "")   # the new disk's device node, once mounted
 NAS_DEVICE = os.environ.get("NAS_DEVICE", "")
 # Not copied: thumbnails and half-finished uploads are made again; the rest is the disk's own.
-EXCLUDE = [".nas_assistant/thumbs/", ".nas_assistant/tmp/", ".nas_assistant_write_test",
+EXCLUDE = [".nas_assistant/thumbs/", ".nas_assistant/tmp/", "/.immich_photos/", ".nas_assistant_write_test",
            ".nas_assistant_xattr_test", "/lost+found/", "/System Volume Information/", "/$RECYCLE.BIN/",
            "/.Trashes/", "/.Spotlight-V100/", "/.fseventsd/"]
 MARGIN = 1.03        # the new disk must hold everything, and a little more

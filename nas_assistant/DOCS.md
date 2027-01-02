@@ -383,6 +383,23 @@ administrator presses **Install Immich**.
 home Wi-Fi and, for outside, an address that reaches port 8181 of Home Assistant: Tailscale is the simplest
 (`http://<Tailscale name of Home Assistant>:8181`).
 
+### Faces and search on all photos
+
+By default Immich finds faces and searches only in the photos it has itself (the phone backup). An administrator can
+turn on **Faces and search on all photos, not only the phone's** (Phone backup → Immich, with search and faces on):
+Immich then also reads the photos and videos in everyone's own space, and each person sees their own faces there too.
+
+Immich never gets the photos' own folders, so nothing it does can delete or change a photo: NAS Assistant keeps, for
+each person, a folder of **hard links** to their photos (`.immich_photos/<user>` on the NAS disk) and gives Immich only
+that. A hard link is the same file under a second name, taking no space: if someone deletes a photo in the Immich app
+and its trash empties, only the link goes; the .xmp files Immich writes land next to the links. NAS Assistant only makes
+and removes links there (every 20 minutes, following new, moved and deleted photos) and never copies a photo. Each
+person's links are their own Immich library (named "NAS Assistant"), so nobody sees anyone else's faces.
+
+Hard links need a NAS disk formatted as **ext4** (exFAT can't make them): on another disk the switch stays off and says
+so. A disk NAS Assistant prepares (Initialize, Move the NAS here) is ext4. Turning it off removes the libraries from
+Immich and the links; the photos stay as they are.
+
 ## Phones: other ways to upload
 
 Web pages can't upload in the background on phones: the browser pauses them as soon as the screen locks.

@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.2.48
+## 1.2.49
 
 Security: Home Assistant now rates NAS Assistant 5 out of 8 (was 1).
 
+- **Faces and search on all photos**, not only the phone's (administrators, in the Immich card): Immich also reads the photos in everyone's space, through hard links kept by NAS Assistant, never the photos' own folders, so nothing done in Immich can delete or change a photo. Each person's photos are their own Immich library. Needs a NAS disk formatted as ext4; on exFAT the switch stays off and says why
 - Every message, question and text box is now a glass sheet, like Apple's Liquid Glass (frosted, a light rim, the page softly blurred behind), instead of the browser's grey boxes; questions that delete, erase or stop something have a red button and a red sign, errors an orange one. Every dialog of the app and the little bar at the bottom got the same glass look, in light and dark
 - **Tailscale**, recommended to administrators on the Home page, never required: on a yes NAS Assistant installs the Tailscale add-on and starts it, says how to sign in (the one step left) and how to add phones and computers. With Tailscale on, the Computer page gives the network drive's Tailscale address, the same drive as at home from anywhere
 - Before erasing a disk whose filesystem the NAS can't use (a Mac's, FAT32…), the dialog now says plainly that there are probably files on it and to copy them first

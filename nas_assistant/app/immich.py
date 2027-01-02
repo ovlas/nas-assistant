@@ -147,8 +147,11 @@ def data_dir() -> Path:
 
 def immich_options(uuid: str) -> Dict[str, str]:
     """Where Immich keeps everything: only the .immich folder of the NAS disk is given to it,
-    seen inside the Immich add-on as /mnt/<uuid>/.immich."""
-    return {"localdisks": f"{uuid}/{DATA}", "data_location": f"/mnt/{uuid}/{DATA}"}
+    seen inside the Immich add-on as /mnt/<uuid>/.immich; with faces on all photos, also the
+    folder of links to them (immich_photos.py), never the photos' own folders."""
+    from .immich_photos import MIRROR
+    disks_given = f"{uuid}/{DATA}" + (f",{uuid}/{MIRROR}" if _load().get("all_photos") else "")
+    return {"localdisks": disks_given, "data_location": f"/mnt/{uuid}/{DATA}"}
 
 
 # --- Each user's Immich folder, shown read only in their space -----------------
@@ -994,11 +997,21 @@ def _needle(user_id: str) -> str:
     return f"/library/{user_id}/"
 
 
+def _external_needle(user_id: str) -> str:
+    from .immich_photos import MIRROR
+    return f"/{MIRROR}/{user_id}/"
+
+
 def _space_path(user_id: str, original: str) -> str:
     """Immich's path of a file (/mnt/<uuid>/.immich/library/<user>/2026/12/IMG_0001.HEIC, or
-    another prefix: it depends on the add-on) -> its path in the user's space."""
+    another prefix: it depends on the add-on) -> its path in the user's space. A photo of their
+    own folders, seen by Immich through its link (/mnt/<uuid>/.immich_photos/<user>/Trips/x.jpg),
+    is that photo: Trips/x.jpg."""
     at = (original or "").find(_needle(user_id))
-    return f"{FOLDER}/{original[at + len(_needle(user_id)):]}" if at >= 0 else ""
+    if at >= 0:
+        return f"{FOLDER}/{original[at + len(_needle(user_id)):]}"
+    at = (original or "").find(_external_needle(user_id))
+    return original[at + len(_external_needle(user_id)):] if at >= 0 else ""
 
 
 def _inside(path: str) -> str:
@@ -1012,9 +1025,10 @@ async def _search(user_id: str, body: dict) -> List[dict]:
     return ((found.get("assets") or {}).get("items")) or []
 
 
-async def _find(user_id: str, rel: str) -> dict:
-    """The photo a file of the Immich folder is, or an error: nothing is deleted on a guess."""
-    wanted = _needle(user_id) + rel
+async def _find(user_id: str, rel: str, external: bool = False) -> dict:
+    """The photo a file of the Immich folder is (or, external, a photo of the person's own
+    folders seen through its link), or an error: nothing is deleted on a guess."""
+    wanted = (_external_needle(user_id) if external else _needle(user_id)) + rel
     items = await _search(user_id, {"originalPath": wanted, "withDeleted": True, "size": 50})
     owner = (linked(user_id) or {}).get("immich_id")
     mine = [a for a in items if not owner or a.get("ownerId") in (None, owner)]
@@ -1429,9 +1443,10 @@ async def set_face(user: User, person_id: str, path: str) -> dict:
     """The photo a person's face is taken from, for the circle in the row: a sharp one, picked
     among their photos, instead of the blurry one Immich chose."""
     _check_id(person_id)
-    rel = _inside(path)
+    external = not path.strip("/").startswith(FOLDER + "/")
+    rel = path.strip("/") if external else _inside(path)
     try:
-        asset = await _find(user.id, rel)
+        asset = await _find(user.id, rel, external=external)
     except HTTPException as err:
         if err.status_code == 409:
             raise HTTPException(404, FACE_NOT_IN_PHOTO)
